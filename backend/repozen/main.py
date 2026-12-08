@@ -17,6 +17,7 @@ from repozen.api import ai as ai_routes
 from repozen.api import auth as auth_routes
 from repozen.api import findings as finding_routes
 from repozen.api import integrations as integration_routes
+from repozen.api import jobs as job_routes
 from repozen.api import notifications as notification_routes
 from repozen.api import reports as report_routes
 from repozen.api import repositories as repository_routes
@@ -171,6 +172,73 @@ def create_app() -> FastAPI:
             content={"status": "ok" if ok else "degraded", "checks": checks},
         )
 
+    @app.get("/metrics", tags=["health"])
+    def metrics() -> dict:
+        from sqlalchemy import func, select
+
+        from repozen.db import session_scope
+        from repozen.models import Job, Scan, ScannerRun
+        from repozen.scanners.external import resolve_tool, tool_version
+
+        with session_scope() as db:
+            job_rows = db.execute(
+                select(Job.status, func.count()).group_by(Job.status)
+            ).all()
+            jobs_by_status = {str(status): count for status, count in job_rows}
+            completed_jobs = db.execute(
+                select(Job.started_at, Job.finished_at)
+                .where(Job.started_at.is_not(None), Job.finished_at.is_not(None))
+                .order_by(Job.finished_at.desc())
+                .limit(200)
+            ).all()
+            durations = [
+                (finished - started).total_seconds()
+                for started, finished in completed_jobs
+                if started and finished and finished >= started
+            ]
+            scan_rows = db.execute(
+                select(Scan.status, func.count()).group_by(Scan.status)
+            ).all()
+            scans_by_status = {str(status): count for status, count in scan_rows}
+            scanner_failures = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(ScannerRun)
+                    .where(ScannerRun.status == "failed")
+                )
+                or 0
+            )
+        gitleaks_bin = resolve_tool(settings.gitleaks_path)
+        semgrep_bin = resolve_tool(settings.semgrep_path)
+        return {
+            "service": "repozen-api",
+            "version": __version__,
+            "jobs": {
+                "by_status": jobs_by_status,
+                "queue_depth": jobs_by_status.get("queued", 0),
+                "running": jobs_by_status.get("running", 0),
+                "avg_duration_seconds": (
+                    round(sum(durations) / len(durations), 2) if durations else None
+                ),
+            },
+            "scans": {
+                "by_status": scans_by_status,
+                "scanner_failures": scanner_failures,
+            },
+            "scanners": {
+                "gitleaks": {
+                    "available": bool(gitleaks_bin),
+                    "version": tool_version(settings.gitleaks_path) if gitleaks_bin else None,
+                },
+                "semgrep": {
+                    "available": bool(semgrep_bin),
+                    "version": tool_version(settings.semgrep_path) if semgrep_bin else None,
+                },
+                "osv": {"enabled": settings.osv_enabled},
+                "builtin_fallback": settings.builtin_scanners,
+            },
+        }
+
     @app.get("/", tags=["health"])
     def root() -> dict:
         return {
@@ -190,6 +258,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_routes.router, prefix=settings.api_prefix)
     app.include_router(integration_routes.router, prefix=settings.api_prefix)
     app.include_router(integration_routes.public_router, prefix=settings.api_prefix)
+    app.include_router(job_routes.router, prefix=settings.api_prefix)
     app.include_router(notification_routes.router, prefix=settings.api_prefix)
     return app
 

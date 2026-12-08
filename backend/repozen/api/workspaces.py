@@ -44,6 +44,7 @@ from repozen.services.auth import (
     create_invitation,
 )
 from repozen.services.workspaces import create_workspace
+from repozen.storage import remove_repository_data
 
 router = APIRouter(tags=["workspaces"])
 
@@ -196,6 +197,9 @@ def delete_workspace(
     workspace = access.workspace
     if confirm != workspace.slug:
         raise bad_request("Confirmation slug does not match the workspace")
+    repo_ids = list(
+        db.scalars(select(Repository.id).where(Repository.workspace_id == workspace.id)).all()
+    )
     record_audit(
         db,
         workspace_id=None,
@@ -208,6 +212,8 @@ def delete_workspace(
     )
     db.delete(workspace)
     db.commit()
+    for repo_id in repo_ids:
+        remove_repository_data(repo_id)
     return {"ok": True}
 
 

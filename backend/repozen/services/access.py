@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from repozen.constants import ROLE_RANK, Role
-from repozen.errors import forbidden, not_found
+from repozen.errors import ApiError, forbidden, not_found
 from repozen.models import Repository, User, Workspace, WorkspaceMember
 
 
@@ -68,7 +68,9 @@ def require_repository(
         raise not_found("Repository")
     try:
         access = require_workspace(db, user, repo.workspace_id, min_role)
-    except Exception:
+    except ApiError as exc:
+        if exc.status_code == 403:
+            raise
         # Do not reveal that a repository exists in another workspace.
         raise not_found("Repository") from None
     return repo, access

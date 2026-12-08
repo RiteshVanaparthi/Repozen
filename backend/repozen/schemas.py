@@ -52,6 +52,11 @@ class PasswordChange(BaseModel):
     new_password: str = Field(min_length=10, max_length=256)
 
 
+class ProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    preferences: NotificationSettings | None = None
+
+
 class UserOut(ORMModel):
     id: str
     email: str

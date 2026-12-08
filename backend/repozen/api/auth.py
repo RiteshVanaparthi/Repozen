@@ -23,6 +23,7 @@ from repozen.schemas import (
     PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
+    ProfileUpdate,
     RegisterRequest,
 )
 from repozen.serializers import iso, user_dict
@@ -273,28 +274,19 @@ def change_current_password(
 
 @router.patch("/profile")
 def update_profile(
-    payload: dict,
+    payload: ProfileUpdate,
     context: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> dict:
-    name = payload.get("name")
-    if name is not None:
-        if not isinstance(name, str) or not name.strip():
+    if payload.name is not None:
+        cleaned = payload.name.strip()
+        if not cleaned:
             raise bad_request("Name cannot be empty")
-        context.user.name = name.strip()[:120]
-    prefs = payload.get("preferences")
-    if isinstance(prefs, dict):
+        context.user.name = cleaned[:120]
+    if payload.preferences is not None:
         current = dict(context.user.preferences or {})
-        if "notify_severity" in prefs and prefs["notify_severity"] in {
-            "critical",
-            "high",
-            "medium",
-            "low",
-            "info",
-        }:
-            current["notify_severity"] = prefs["notify_severity"]
-        if "email_notifications" in prefs:
-            current["email_notifications"] = bool(prefs["email_notifications"])
+        current["notify_severity"] = payload.preferences.notify_severity
+        current["email_notifications"] = payload.preferences.email_enabled
         context.user.preferences = current
     db.commit()
     return {"ok": True, "user": user_dict(context.user)}
