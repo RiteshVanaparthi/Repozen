@@ -1,0 +1,115 @@
+rules:
+  - id: repozen-python-eval
+    languages: [python]
+    message: Avoid eval() on untrusted input; it executes arbitrary Python.
+    severity: ERROR
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: medium
+      remediation: Replace eval with an explicit parser or safe lookup table.
+    pattern: eval(...)
+
+  - id: repozen-python-exec
+    languages: [python]
+    message: Avoid exec() on dynamic input.
+    severity: ERROR
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: medium
+      remediation: Use a constrained interpreter or remove dynamic code execution.
+    pattern: exec(...)
+
+  - id: repozen-python-shell-true
+    languages: [python]
+    message: subprocess call enables a shell.
+    severity: WARNING
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: high
+      remediation: Pass an argument list and keep shell=False.
+    patterns:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: repozen-python-unsafe-yaml
+    languages: [python]
+    message: yaml.load without SafeLoader can construct arbitrary objects.
+    severity: WARNING
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: high
+      remediation: Use yaml.safe_load or SafeLoader.
+    pattern: yaml.load(...)
+
+  - id: repozen-python-pickle-loads
+    languages: [python]
+    message: Unpickling untrusted data can execute code.
+    severity: WARNING
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: medium
+      remediation: Use a data-only format such as JSON.
+    pattern: pickle.loads(...)
+
+  - id: repozen-python-tls-verify-disabled
+    languages: [python]
+    message: TLS certificate verification is disabled.
+    severity: ERROR
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: high
+      remediation: Remove verify=False and fix the underlying trust issue.
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+
+  - id: repozen-js-eval
+    languages: [javascript, typescript]
+    message: Avoid eval() on untrusted input.
+    severity: ERROR
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: medium
+      remediation: Parse data explicitly instead of evaluating it.
+    pattern: eval(...)
+
+  - id: repozen-js-child-process-exec
+    languages: [javascript, typescript]
+    message: child_process exec runs a shell command.
+    severity: WARNING
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: medium
+      remediation: Use execFile/spawn with a fixed argument list.
+    pattern-either:
+      - pattern: child_process.exec(...)
+      - pattern: require('child_process').exec(...)
+
+  - id: repozen-js-innerhtml
+    languages: [javascript, typescript]
+    message: Assigning untrusted data to innerHTML can enable XSS.
+    severity: WARNING
+    metadata:
+      category: security
+      repozen_severity: medium
+      repozen_confidence: low
+      remediation: Use textContent or a sanitizer.
+    pattern: $EL.innerHTML = $VALUE
+
+  - id: repozen-java-runtime-exec
+    languages: [java]
+    message: Runtime.exec can expose command injection.
+    severity: WARNING
+    metadata:
+      category: security
+      repozen_severity: high
+      repozen_confidence: medium
+      remediation: Use ProcessBuilder with validated argument lists.
+    pattern: Runtime.getRuntime().exec(...)

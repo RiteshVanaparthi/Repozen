@@ -1,0 +1,197 @@
+"""Repozen FastAPI application factory."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from repozen import __version__
+from repozen.api import ai as ai_routes
+from repozen.api import auth as auth_routes
+from repozen.api import findings as finding_routes
+from repozen.api import integrations as integration_routes
+from repozen.api import notifications as notification_routes
+from repozen.api import reports as report_routes
+from repozen.api import repositories as repository_routes
+from repozen.api import scans as scan_routes
+from repozen.api import workspaces as workspace_routes
+from repozen.config import get_settings
+from repozen.db import get_engine, init_engine
+from repozen.errors import ApiError
+from repozen.logging_setup import configure_logging, get_logger
+from repozen.middleware import RequestContextMiddleware
+from repozen.security import redact_text
+
+logger = get_logger("repozen.app")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    configure_logging()
+    init_engine()
+    if settings.auto_create_schema:
+        from repozen import models  # noqa: F401  (register tables)
+        from repozen.db import Base
+
+        Base.metadata.create_all(bind=get_engine())
+    if settings.seed_demo:
+        from repozen.demo import seed_demo_workspace
+
+        seed_demo_workspace()
+    logger.info("Repozen API started", extra={"environment": settings.environment})
+    yield
+    logger.info("Repozen API stopped")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging()
+    app = FastAPI(
+        title="Repozen API",
+        description="AI-assisted repository intelligence and application security platform.",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if not settings.is_production else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if not settings.is_production else None,
+    )
+    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token", "X-Request-ID", "Authorization"],
+        expose_headers=["X-Request-ID"],
+        max_age=600,
+    )
+
+    @app.exception_handler(ApiError)
+    async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
+        headers = {}
+        if exc.status_code == 429:
+            retry_after = exc.details.get("retry_after")
+            if isinstance(retry_after, int):
+                headers["Retry-After"] = str(retry_after)
+        return JSONResponse(status_code=exc.status_code, content=exc.envelope(), headers=headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        details = []
+        for error in exc.errors():
+            details.append(
+                {
+                    "field": ".".join(str(part) for part in error.get("loc", [])[1:]),
+                    "message": error.get("msg", "Invalid value"),
+                    "type": error.get("type", "value_error"),
+                }
+            )
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": "The request contains invalid fields",
+                    "details": {"fields": details},
+                }
+            },
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(
+        _request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        code = {401: "unauthorized", 403: "forbidden", 404: "not_found"}.get(
+            exc.status_code, "http_error"
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"code": code, "message": str(exc.detail)}},
+            headers=getattr(exc, "headers", None),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", None)
+        logger.exception(
+            "unhandled error", extra={"request_id": request_id, "path": request.url.path}
+        )
+        message = (
+            redact_text(str(exc), max_length=500)
+            if not settings.is_production
+            else "An internal error occurred. The incident has been logged."
+        )
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": {
+                    "code": "internal_error",
+                    "message": message,
+                    "details": {"request_id": request_id} if not settings.is_production else {},
+                }
+            },
+        )
+
+    @app.get("/healthz", tags=["health"])
+    def liveness() -> dict:
+        return {"status": "ok", "service": "repozen-api", "version": __version__}
+
+    @app.get("/readyz", tags=["health"])
+    def readiness() -> JSONResponse:
+        checks: dict[str, str] = {}
+        ok = True
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+            checks["database"] = "ok"
+        except Exception:
+            checks["database"] = "error"
+            ok = False
+        if settings.redis_url:
+            try:
+                import redis
+
+                redis.Redis.from_url(settings.redis_url, socket_connect_timeout=1).ping()
+                checks["redis"] = "ok"
+            except Exception:
+                checks["redis"] = "error"
+                ok = False
+        return JSONResponse(
+            status_code=200 if ok else 503,
+            content={"status": "ok" if ok else "degraded", "checks": checks},
+        )
+
+    @app.get("/", tags=["health"])
+    def root() -> dict:
+        return {
+            "name": "Repozen",
+            "version": __version__,
+            "docs": "/docs" if not settings.is_production else None,
+            "health": "/healthz",
+        }
+
+    app.include_router(auth_routes.router, prefix=settings.api_prefix)
+    app.include_router(workspace_routes.router, prefix=settings.api_prefix)
+    app.include_router(workspace_routes.public_router, prefix=settings.api_prefix)
+    app.include_router(repository_routes.router, prefix=settings.api_prefix)
+    app.include_router(scan_routes.router, prefix=settings.api_prefix)
+    app.include_router(finding_routes.router, prefix=settings.api_prefix)
+    app.include_router(report_routes.router, prefix=settings.api_prefix)
+    app.include_router(ai_routes.router, prefix=settings.api_prefix)
+    app.include_router(integration_routes.router, prefix=settings.api_prefix)
+    app.include_router(integration_routes.public_router, prefix=settings.api_prefix)
+    app.include_router(notification_routes.router, prefix=settings.api_prefix)
+    return app
+
+
+app = create_app()

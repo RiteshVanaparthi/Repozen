@@ -1,0 +1,204 @@
+"""Application configuration.
+
+All settings are environment driven. Production deployments must provide an
+explicit secret key and encryption key; the development defaults are clearly
+marked and rejected when REPOZEN_ENVIRONMENT=production.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_DIR.parent
+
+DEV_SECRET = "dev-only-insecure-secret-change-me"  # noqa: S105 - rejected in production
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="REPOZEN_",
+        env_file=(str(REPO_ROOT / ".env"), str(BACKEND_DIR / ".env")),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Core
+    app_name: str = "Repozen"
+    environment: Literal["development", "test", "production"] = "development"
+    debug: bool = False
+    api_prefix: str = "/api/v1"
+    public_web_url: str = "http://localhost:5173"
+
+    # Security
+    secret_key: str = DEV_SECRET
+    encryption_key: str = ""  # Fernet key; derived from secret_key in dev
+    session_cookie_name: str = "repozen_session"
+    csrf_cookie_name: str = "repozen_csrf"
+    session_ttl_hours: int = 12
+    session_absolute_days: int = 30
+    secure_cookies: bool = False
+    allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    # Rate limiting
+    rate_limit_enabled: bool = True
+    login_rate_limit: int = 10
+    login_rate_window_seconds: int = 900
+    api_rate_limit: int = 600
+    api_rate_window_seconds: int = 60
+
+    # Database / queue
+    database_url: str = f"sqlite:///{(BACKEND_DIR / 'data' / 'repozen.db').as_posix()}"
+    auto_create_schema: bool = True
+    redis_url: str = ""
+    job_queue: Literal["inline", "rq"] = "inline"
+    worker_poll_seconds: float = 2.0
+
+    # Storage limits
+    data_dir: Path = BACKEND_DIR / "data"
+    upload_max_mb: int = 50
+    archive_max_file_mb: int = 25
+    repo_download_max_mb: int = 200
+    snapshot_keep: int = 2
+    allow_local_paths: bool = False
+    repo_max_files: int = 20000
+    repo_max_total_uncompressed_mb: int = 500
+    repo_max_compression_ratio: int = 200
+    file_max_bytes: int = 1_000_000
+    indexed_content_max_bytes: int = 20_000_000
+    upload_quota_mb_per_workspace: int = 500
+
+    # Scanners
+    osv_enabled: bool = True
+    osv_api_url: str = "https://api.osv.dev/v1"
+    osv_timeout_seconds: int = 30
+    osv_cache_hours: int = 24
+    osv_max_batch: int = 200
+    outdated_check_enabled: bool = True
+    outdated_cache_hours: int = 24
+    scanner_timeout_seconds: int = 300
+    gitleaks_path: str = "gitleaks"
+    semgrep_path: str = "semgrep"
+    builtin_scanners: bool = True
+
+    # Jobs
+    job_timeout_seconds: int = 1800
+    scan_concurrency: int = 2
+    inline_job_workers: int = 2
+
+    # GitHub
+    github_token: str = ""
+    github_api_url: str = "https://api.github.com"
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    github_webhook_secret: str = ""
+
+    # AI
+    ollama_base_url: str = "http://localhost:11434"
+    ai_request_timeout_seconds: int = 120
+    ai_external_max_context_chars: int = 24_000
+    ai_enabled: bool = True
+
+    # Dev-only helpers
+    expose_auth_tokens: bool | None = None  # reset/invite tokens in API responses
+    seed_demo: bool = False
+
+    @field_validator("allowed_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def is_test(self) -> bool:
+        return self.environment == "test"
+
+    @property
+    def expose_tokens(self) -> bool:
+        if self.expose_auth_tokens is not None:
+            return self.expose_auth_tokens
+        return not self.is_production
+
+    @property
+    def fernet_key(self) -> bytes:
+        """Return a usable Fernet key.
+
+        In development a stable key is derived from the secret key so encrypted
+        values survive restarts. Production requires REPOZEN_ENCRYPTION_KEY.
+        """
+        import base64
+        import hashlib
+
+        raw = self.encryption_key
+        if raw:
+            key = raw.encode()
+            # Accept arbitrary high-entropy strings by deriving a Fernet key.
+            if len(key) == 44:
+                try:
+                    base64.urlsafe_b64decode(key)
+                    return key
+                except ValueError:
+                    # Not a valid Fernet key; derive a deterministic one below.
+                    pass
+            return base64.urlsafe_b64encode(hashlib.sha256(key).digest())
+        return base64.urlsafe_b64encode(hashlib.sha256(self.secret_key.encode()).digest())
+
+    @model_validator(mode="after")
+    def _production_checks(self) -> Settings:
+        if self.environment == "production":
+            problems: list[str] = []
+            if self.secret_key in {DEV_SECRET, "", "changeme"}:
+                problems.append("REPOZEN_SECRET_KEY must be set to a strong random value")
+            if len(self.secret_key) < 32:
+                problems.append("REPOZEN_SECRET_KEY must be at least 32 characters")
+            if not self.encryption_key:
+                problems.append("REPOZEN_ENCRYPTION_KEY is required in production")
+            if not self.secure_cookies:
+                problems.append("REPOZEN_SECURE_COOKIES must be true in production")
+            if not self.database_url.startswith("postgresql"):
+                problems.append("PostgreSQL is required in production")
+            if self.job_queue != "rq":
+                problems.append("REPOZEN_JOB_QUEUE=rq is required in production")
+            if problems:
+                raise ValueError("Invalid production configuration: " + "; ".join(problems))
+        if self.job_queue == "rq" and not self.redis_url:
+            raise ValueError("REPOZEN_REDIS_URL is required when REPOZEN_JOB_QUEUE=rq")
+        return self
+
+    def ensure_dirs(self) -> None:
+        for path in (
+            self.data_dir,
+            self.data_dir / "uploads",
+            self.data_dir / "repos",
+            self.data_dir / "tmp",
+        ):
+            path.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.ensure_dirs()
+    return settings
+
+
+def generate_dev_secret() -> str:
+    """Utility for local setup scripts."""
+    return secrets.token_urlsafe(48)
+
+
+def running_tests() -> bool:
+    return os.getenv("REPOZEN_ENVIRONMENT") == "test" or "pytest" in os.sys.modules

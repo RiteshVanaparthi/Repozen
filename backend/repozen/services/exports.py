@@ -1,0 +1,324 @@
+"""Finding export renderers: CSV, JSON, SARIF 2.1.0, HTML and PDF."""
+
+from __future__ import annotations
+
+import csv
+import html
+import io
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from repozen.serializers import iso
+
+MAX_EXPORT_FINDINGS = 5000
+MAX_PDF_FINDINGS = 400
+
+
+def _cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    # Mitigate spreadsheet formula injection.
+    if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+        text = "'" + text
+    return text.replace("\x00", "")
+
+
+def finding_rows(findings: list, repository_names: dict[str, str]) -> list[dict[str, Any]]:
+    rows = []
+    for finding in findings[:MAX_EXPORT_FINDINGS]:
+        evidence = finding.evidence or {}
+        rows.append(
+            {
+                "id": finding.id,
+                "repository": repository_names.get(finding.repository_id, ""),
+                "category": finding.category,
+                "scanner": finding.scanner,
+                "rule_id": finding.rule_id,
+                "title": finding.title,
+                "severity": finding.severity,
+                "confidence": finding.confidence,
+                "priority_score": finding.priority_score,
+                "status": finding.status,
+                "package": finding.package_name or "",
+                "package_version": finding.package_version or "",
+                "manifest_path": finding.manifest_path or "",
+                "path": evidence.get("path") or "",
+                "start_line": evidence.get("start_line") or "",
+                "end_line": evidence.get("end_line") or "",
+                "fix_available": finding.fix_available,
+                "fixed_version": finding.fixed_version or "",
+                "occurrence_count": finding.occurrence_count,
+                "first_seen_scan_id": finding.first_seen_scan_id or "",
+                "created_at": iso(finding.created_at) or "",
+                "updated_at": iso(finding.updated_at) or "",
+                "description": finding.description or "",
+                "remediation": finding.remediation or "",
+                "snippet": evidence.get("snippet") or "",
+            }
+        )
+    return rows
+
+
+def render_csv(rows: list[dict[str, Any]]) -> bytes:
+    buffer = io.StringIO()
+    if not rows:
+        buffer.write("id,repository,category,scanner,rule_id,title,severity\n")
+        return buffer.getvalue().encode("utf-8")
+    writer = csv.DictWriter(buffer, fieldnames=list(rows[0].keys()), extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({key: _cell(value) for key, value in row.items()})
+    return buffer.getvalue().encode("utf-8")
+
+
+def render_json(
+    rows: list[dict[str, Any]],
+    *,
+    workspace_id: str,
+    generated_by: str,
+    filters: dict[str, Any] | None = None,
+) -> bytes:
+    payload = {
+        "format": "repozen-findings",
+        "version": 1,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "generated_by": generated_by,
+        "workspace_id": workspace_id,
+        "filters": filters or {},
+        "count": len(rows),
+        "findings": rows,
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+SARIF_LEVEL = {
+    "critical": "error",
+    "high": "error",
+    "medium": "warning",
+    "low": "note",
+    "info": "note",
+}
+
+
+def render_sarif(rows: list[dict[str, Any]]) -> bytes:
+    rules: dict[str, dict[str, Any]] = {}
+    results = []
+    for row in rows:
+        rule_key = f"{row['scanner']}:{row['rule_id']}"
+        if rule_key not in rules:
+            rule: dict[str, Any] = {
+                "id": row["rule_id"],
+                "name": row["rule_id"],
+                "shortDescription": {"text": str(row["title"])[:1000]},
+                "properties": {"category": row["category"], "scanner": row["scanner"]},
+            }
+            if row.get("remediation"):
+                rule["help"] = {"text": str(row["remediation"])[:4000]}
+            rules[rule_key] = rule
+        region: dict[str, Any] = {}
+        if row.get("start_line"):
+            region["startLine"] = int(row["start_line"])
+        if row.get("end_line"):
+            region["endLine"] = int(row["end_line"])
+        physical: dict[str, Any] = {}
+        if row.get("path"):
+            physical["artifactLocation"] = {"uri": str(row["path"]).replace("\\", "/")}
+        if region:
+            physical["region"] = region
+        result: dict[str, Any] = {
+            "ruleId": row["rule_id"],
+            "level": SARIF_LEVEL.get(str(row["severity"]), "warning"),
+            "message": {"text": f"{row['title']}\n\n{row.get('description') or ''}".strip()[:8000]},
+            "properties": {
+                "severity": row["severity"],
+                "confidence": row["confidence"],
+                "priority": row["priority_score"],
+                "status": row["status"],
+                "repository": row["repository"],
+                "package": row.get("package"),
+                "packageVersion": row.get("package_version"),
+                "fixedVersion": row.get("fixed_version"),
+            },
+        }
+        if physical:
+            result["locations"] = [{"physicalLocation": physical}]
+        if row.get("fixed_version"):
+            result["fixes"] = [
+                {
+                    "description": {
+                        "text": f"Upgrade to {row['fixed_version']} or later"
+                    }
+                }
+            ]
+        results.append(result)
+    payload = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Repozen",
+                        "informationUri": "https://github.com/RiteshVanaparthi/Repozen",
+                        "rules": list(rules.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def render_html(
+    rows: list[dict[str, Any]],
+    *,
+    title: str,
+    workspace_id: str,
+    generated_by: str,
+) -> bytes:
+    counts: dict[str, int] = {}
+    statuses: dict[str, int] = {}
+    for row in rows:
+        counts[str(row["severity"])] = counts.get(str(row["severity"]), 0) + 1
+        statuses[str(row["status"])] = statuses.get(str(row["status"]), 0) + 1
+    summary = "".join(
+        f"<li><strong>{html.escape(severity)}</strong>: {count}</li>"
+        for severity, count in sorted(counts.items())
+    )
+    status_html = "".join(
+        f"<li><strong>{html.escape(status)}</strong>: {count}</li>"
+        for status, count in sorted(statuses.items())
+    )
+    table_rows = []
+    for row in rows:
+        location = html.escape(str(row.get("path") or row.get("manifest_path") or ""))
+        line = html.escape(str(row.get("start_line") or ""))
+        table_rows.append(
+            "<tr>"
+            f"<td><span class='sev {html.escape(str(row['severity']))}'>"
+            f"{html.escape(str(row['severity']))}</span></td>"
+            f"<td>{html.escape(str(row['title']))}</td>"
+            f"<td>{html.escape(str(row['repository']))}</td>"
+            f"<td>{html.escape(str(row['category']))}</td>"
+            f"<td>{html.escape(str(row['status']))}</td>"
+            f"<td class='mono'>{location}:{line}</td>"
+            "</tr>"
+        )
+    document = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)}</title>
+<style>
+:root {{ color-scheme: light; }}
+body {{ font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+       margin: 2rem; color: #111827; background: #ffffff; }}
+h1 {{ font-size: 1.5rem; margin-bottom: .25rem; }}
+.meta {{ color: #6b7280; font-size: .85rem; margin-bottom: 1.5rem; }}
+.cards {{ display: flex; gap: 2rem; flex-wrap: wrap; margin-bottom: 1.5rem; }}
+.cards ul {{ margin: .25rem 0; padding-left: 1.2rem; }}
+table {{ border-collapse: collapse; width: 100%; font-size: .85rem; }}
+th, td {{ border-bottom: 1px solid #e5e7eb; padding: .45rem .5rem; text-align: left;
+          vertical-align: top; }}
+th {{ background: #f9fafb; font-weight: 600; }}
+.mono {{ font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; }}
+.sev {{ padding: .1rem .4rem; border-radius: .25rem; font-weight: 600; }}
+.sev.critical {{ background: #7f1d1d; color: white; }}
+.sev.high {{ background: #fee2e2; color: #991b1b; }}
+.sev.medium {{ background: #fef3c7; color: #92400e; }}
+.sev.low {{ background: #dbeafe; color: #1e40af; }}
+.sev.info {{ background: #f3f4f6; color: #374151; }}
+</style>
+</head>
+<body>
+<h1>{html.escape(title)}</h1>
+<div class="meta">Generated {html.escape(datetime.now(UTC).isoformat())} by
+{html.escape(generated_by)} &middot; workspace {html.escape(workspace_id)}</div>
+<div class="cards">
+<div><h2>Severity</h2><ul>{summary or '<li>None</li>'}</ul></div>
+<div><h2>Status</h2><ul>{status_html or '<li>None</li>'}</ul></div>
+<div><h2>Total</h2><p><strong>{len(rows)}</strong> findings</p></div>
+</div>
+<table>
+<thead><tr><th>Severity</th><th>Finding</th><th>Repository</th>
+<th>Category</th><th>Status</th><th>Location</th></tr></thead>
+<tbody>{''.join(table_rows) or '<tr><td colspan="6">No findings</td></tr>'}</tbody>
+</table>
+</body>
+</html>"""
+    return document.encode("utf-8")
+
+
+def _pdf_text(value: str, limit: int = 1200) -> str:
+    cleaned = value.encode("latin-1", "replace").decode("latin-1")
+    return cleaned[:limit]
+
+
+def render_pdf(
+    rows: list[dict[str, Any]],
+    *,
+    title: str,
+    workspace_id: str,
+    generated_by: str,
+) -> bytes:
+    from fpdf import FPDF
+
+    pdf = FPDF(format="A4")
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.multi_cell(0, 8, _pdf_text(title, 200))
+    pdf.set_font("Helvetica", "", 8)
+    pdf.set_text_color(100, 100, 100)
+    pdf.multi_cell(
+        0,
+        5,
+        _pdf_text(
+            f"Generated {datetime.now(UTC).isoformat()} by {generated_by} "
+            f"| workspace {workspace_id} | {len(rows)} findings",
+            300,
+        ),
+    )
+    pdf.ln(3)
+    severity_counts: dict[str, int] = {}
+    for row in rows:
+        severity_counts[str(row["severity"])] = severity_counts.get(str(row["severity"]), 0) + 1
+    pdf.set_text_color(20, 20, 20)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.cell(0, 6, "Summary", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 9)
+    summary_text = ", ".join(f"{key}: {value}" for key, value in sorted(severity_counts.items()))
+    pdf.multi_cell(0, 5, _pdf_text(summary_text or "No findings", 500))
+    pdf.ln(3)
+    for index, row in enumerate(rows[:MAX_PDF_FINDINGS], start=1):
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.multi_cell(
+            0,
+            5,
+            _pdf_text(f"{index}. [{row['severity'].upper()}] {row['title']}", 300),
+        )
+        pdf.set_font("Helvetica", "", 8)
+        location = str(row.get("path") or row.get("manifest_path") or "")
+        if row.get("start_line"):
+            location = f"{location}:{row['start_line']}"
+        details = (
+            f"{row['repository']} | {row['category']} | {row['status']}"
+            + (f" | {location}" if location else "")
+        )
+        pdf.set_text_color(90, 90, 90)
+        pdf.multi_cell(0, 4.5, _pdf_text(details, 300))
+        pdf.set_text_color(30, 30, 30)
+        if row.get("remediation"):
+            pdf.multi_cell(0, 4.5, _pdf_text(f"Remediation: {row['remediation']}", 500))
+        pdf.ln(2)
+    if len(rows) > MAX_PDF_FINDINGS:
+        pdf.set_font("Helvetica", "I", 8)
+        pdf.multi_cell(
+            0,
+            5,
+            f"Report truncated: {len(rows) - MAX_PDF_FINDINGS} additional findings are "
+            "available in CSV or SARIF format.",
+        )
+    return bytes(pdf.output())
