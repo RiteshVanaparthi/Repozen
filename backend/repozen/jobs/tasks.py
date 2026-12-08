@@ -65,7 +65,12 @@ def execute_job(job_id: str) -> None:
             if job.type == "index_repository":
                 from repozen.indexing.pipeline import index_repository
 
-                result = index_repository(db, job.payload["repository_id"], ctx=ctx)
+                result = index_repository(
+                    db,
+                    job.payload["repository_id"],
+                    ctx=ctx,
+                    force=bool(job.payload.get("force", False)),
+                )
                 if job.payload.get("scan_after"):
                     result = {
                         **result,

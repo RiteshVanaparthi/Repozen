@@ -46,7 +46,7 @@ from repozen.ingestion.archive import (
     hash_directory,
     hash_file,
 )
-from repozen.integrations.github import fetch_repository_archive
+from repozen.integrations.github import fetch_repository_archive, get_branch_commit
 from repozen.jobs.context import JobContext
 from repozen.logging_setup import get_logger
 from repozen.models import (
@@ -54,6 +54,7 @@ from repozen.models import (
     CodeImport,
     CodeSymbol,
     Dependency,
+    DependencyEdge,
     FileRecord,
     Integration,
     Repository,
@@ -351,12 +352,17 @@ def _index_file(
 
 def _parse_dependencies(root: Path, ctx: JobContext) -> ParseResult:
     files: dict[str, str] = {}
+    unsupported_lockfiles = {"yarn.lock", "pnpm-lock.yaml", "poetry.lock"}
     for current_root, dirs, filenames in os.walk(root, followlinks=False):
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
         for filename in filenames:
             file_path = Path(current_root) / filename
             relative = file_path.relative_to(root).as_posix()
-            if not detect_manifest_kind(relative):
+            is_manifest = bool(detect_manifest_kind(relative))
+            is_lock_or_req = filename in unsupported_lockfiles or (
+                filename.endswith(".txt") and "requirement" in relative.lower()
+            )
+            if not is_manifest and not is_lock_or_req:
                 continue
             try:
                 if file_path.stat().st_size > MAX_MANIFEST_BYTES:
@@ -408,14 +414,120 @@ def _architecture(
     }
 
 
+def _check_incremental_hit(
+    db: Session, repo: Repository, *, force: bool
+) -> RepositorySnapshot | None:
+    """Return an existing ready snapshot if commit SHA matches and force=False."""
+    if force or not repo.last_indexed_commit:
+        return None
+    latest = db.scalar(
+        select(RepositorySnapshot)
+        .where(
+            RepositorySnapshot.repository_id == repo.id,
+            RepositorySnapshot.commit_sha == repo.last_indexed_commit,
+            RepositorySnapshot.status == "ready",
+        )
+        .order_by(RepositorySnapshot.created_at.desc())
+        .limit(1)
+    )
+    if latest is None or not latest.storage_path or not Path(latest.storage_path).is_dir():
+        return None
+    if repo.provider == "zip":
+        archive = zip_path(repo.id)
+        if not archive.exists() or hash_file(archive) != repo.last_indexed_commit:
+            return None
+        return latest
+    if repo.provider == "github":
+        token = _github_token(db, repo.workspace_id)
+        branch = (repo.settings or {}).get("ref") or repo.default_branch
+        try:
+            remote_sha = get_branch_commit(repo.full_name, branch, token)
+        except Exception:
+            return None
+        if remote_sha == repo.last_indexed_commit:
+            return latest
+    return None
+
+
+def _populate_dependency_edges(
+    db: Session, snapshot_id: str, persisted_deps: list[Dependency]
+) -> int:
+    """Create DependencyEdge rows from lockfile dependency chains."""
+    by_coord: dict[tuple[str, str, str | None], Dependency] = {}
+    by_name: dict[tuple[str, str], Dependency] = {}
+    for dep in persisted_deps:
+        by_coord[(dep.ecosystem, dep.name, dep.version)] = dep
+        by_name.setdefault((dep.ecosystem, dep.name), dep)
+
+    edges_seen: set[tuple[str, str]] = set()
+    created = 0
+    for dep in persisted_deps:
+        meta = dep.metadata_json or {}
+        raw_chain = meta.get("chain") if isinstance(meta, dict) else None
+        if not isinstance(raw_chain, list) or len(raw_chain) < 2:
+            continue
+        for idx in range(len(raw_chain) - 1):
+            parent_token = str(raw_chain[idx])
+            child_token = str(raw_chain[idx + 1])
+            p_name, p_ver = (
+                parent_token.rsplit("@", 1) if "@" in parent_token[1:] else (parent_token, None)
+            )
+            c_name, c_ver = (
+                child_token.rsplit("@", 1) if "@" in child_token[1:] else (child_token, None)
+            )
+            parent_dep = by_coord.get((dep.ecosystem, p_name, p_ver)) or by_name.get(
+                (dep.ecosystem, p_name)
+            )
+            child_dep = by_coord.get((dep.ecosystem, c_name, c_ver)) or by_name.get(
+                (dep.ecosystem, c_name)
+            )
+            if not parent_dep or not child_dep or parent_dep.id == child_dep.id:
+                continue
+            pair = (parent_dep.id, child_dep.id)
+            if pair in edges_seen:
+                continue
+            edges_seen.add(pair)
+            db.add(
+                DependencyEdge(
+                    snapshot_id=snapshot_id,
+                    from_dependency_id=parent_dep.id,
+                    to_dependency_id=child_dep.id,
+                    relationship="depends_on",
+                )
+            )
+            created += 1
+    return created
+
+
 def index_repository(
-    db: Session, repository_id: str, job_id: str | None = None, ctx: JobContext | None = None
+    db: Session,
+    repository_id: str,
+    job_id: str | None = None,
+    ctx: JobContext | None = None,
+    *,
+    force: bool = False,
 ) -> dict:
     ctx = ctx or JobContext(db, job_id)
     repo = db.get(Repository, repository_id)
     if not repo:
         raise ApiError(404, "not_found", "Repository not found")
     settings = get_settings()
+    incremental = _check_incremental_hit(db, repo, force=force)
+    if incremental is not None:
+        repo.status = RepositoryStatus.READY.value
+        repo.error = None
+        db.commit()
+        ctx.update(100, "Repository unchanged; reused existing index")
+        inc_stats = incremental.stats or {}
+        return {
+            "snapshot_id": incremental.id,
+            "commit_sha": incremental.commit_sha,
+            "files": inc_stats.get("file_count", 0),
+            "symbols": inc_stats.get("symbols", 0),
+            "dependencies": inc_stats.get("dependencies", 0),
+            "warnings": inc_stats.get("warnings", []),
+            "incremental_skipped": True,
+        }
     repo.status = RepositoryStatus.INDEXING.value
     repo.error = None
     db.commit()
@@ -466,6 +578,7 @@ def index_repository(
         ctx.update(78, "Parsing dependency manifests")
         parsed = _parse_dependencies(final_dir, ctx)
         seen: set[tuple[str, str, str | None, str]] = set()
+        persisted_deps: list[Dependency] = []
         for dep in parsed.dependencies:
             key = (dep.ecosystem, dep.name, dep.version, dep.manifest_path)
             if key in seen:
@@ -474,21 +587,23 @@ def index_repository(
             chain = dep.metadata.get("chain") or []
             if isinstance(chain, list):
                 dep.metadata["chain"] = [str(item)[:300] for item in chain[:40]]
-            db.add(
-                Dependency(
-                    repository_id=repo.id,
-                    snapshot_id=snapshot.id,
-                    ecosystem=dep.ecosystem,
-                    name=dep.name[:300],
-                    version=(dep.version or "")[:120] or None,
-                    requirement=(dep.requirement or "")[:200] or None,
-                    direct=dep.direct,
-                    scope=dep.scope[:30],
-                    manifest_path=dep.manifest_path[:1000],
-                    depth=dep.depth,
-                    metadata_json=dep.metadata,
-                )
+            dep_row = Dependency(
+                repository_id=repo.id,
+                snapshot_id=snapshot.id,
+                ecosystem=dep.ecosystem,
+                name=dep.name[:300],
+                version=(dep.version or "")[:120] or None,
+                requirement=(dep.requirement or "")[:200] or None,
+                direct=dep.direct,
+                scope=dep.scope[:30],
+                manifest_path=dep.manifest_path[:1000],
+                depth=dep.depth,
+                metadata_json=dep.metadata,
             )
+            db.add(dep_row)
+            persisted_deps.append(dep_row)
+        db.flush()
+        edge_count = _populate_dependency_edges(db, snapshot.id, persisted_deps)
         ctx.update(86, "Finalising code intelligence")
         db.commit()
 
@@ -506,7 +621,8 @@ def index_repository(
             },
             "symbols": stats.symbols,
             "imports": stats.imports,
-            "dependencies": len(parsed.dependencies),
+            "dependencies": len(persisted_deps),
+            "dependency_edges": edge_count,
             "tree_sitter_files": stats.tree_sitter_files,
             "heuristic_files": stats.heuristic_files,
             "warnings": warnings,

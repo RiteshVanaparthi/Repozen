@@ -25,6 +25,7 @@ from repozen.models import (
     CodeChunk,
     CodeSymbol,
     Dependency,
+    DependencyEdge,
     FileRecord,
     Finding,
     Integration,
@@ -400,6 +401,7 @@ def delete_repository(
 @router.post("/repositories/{repository_id}/index", status_code=status.HTTP_202_ACCEPTED)
 def reindex_repository(
     repository_id: str,
+    force: bool = Query(default=False, description="Force full re-index even if commit matches"),
     context: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -416,7 +418,7 @@ def reindex_repository(
     job = enqueue_job(
         db,
         job_type="index_repository",
-        payload={"repository_id": repo.id},
+        payload={"repository_id": repo.id, "force": force},
         workspace_id=repo.workspace_id,
         repository_id=repo.id,
         created_by_id=context.user.id,
@@ -429,6 +431,7 @@ def reindex_repository(
         action="repository.reindex_requested",
         target_type="repository",
         target_id=repo.id,
+        metadata={"force": force},
     )
     db.commit()
     return {"job": job_dict(job)}
@@ -738,4 +741,51 @@ def list_dependencies(
             "Could not parse" in w or "Invalid" in w
             for w in (snapshot.stats or {}).get("warnings", [])
         ),
+    }
+
+
+@router.get("/repositories/{repository_id}/dependencies/graph")
+def get_dependency_graph(
+    repository_id: str,
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    repo, _access = require_repository(db, context.user, repository_id)
+    snapshot = _require_snapshot(db, repo)
+    deps = db.scalars(
+        select(Dependency)
+        .where(Dependency.snapshot_id == snapshot.id)
+        .order_by(Dependency.depth.asc(), Dependency.name.asc())
+        .limit(1000)
+    ).all()
+    edges = db.scalars(
+        select(DependencyEdge)
+        .where(DependencyEdge.snapshot_id == snapshot.id)
+        .limit(3000)
+    ).all()
+    vulns = vulnerable_packages(db, repo.id)
+    return {
+        "snapshot_id": snapshot.id,
+        "nodes": [
+            {
+                "id": dep.id,
+                "name": dep.name,
+                "version": dep.version,
+                "ecosystem": dep.ecosystem,
+                "direct": dep.direct,
+                "depth": dep.depth,
+                "scope": dep.scope,
+                "vulnerable": bool(vulns.get((dep.name, dep.version))),
+            }
+            for dep in deps
+        ],
+        "edges": [
+            {
+                "id": edge.id,
+                "source": edge.from_dependency_id,
+                "target": edge.to_dependency_id,
+                "relationship": edge.relationship,
+            }
+            for edge in edges
+        ],
     }

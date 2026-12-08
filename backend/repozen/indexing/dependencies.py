@@ -238,6 +238,12 @@ class ManifestParser:
             return candidate if candidate in packages else None
 
         adjacency: dict[str, list[str]] = {}
+        root_children: list[str] = []
+        for dep_name in sorted(root_names)[:500]:
+            resolved = resolve("", dep_name)
+            if resolved and resolved not in root_children:
+                root_children.append(resolved)
+        adjacency[""] = root_children
         for key in keys:
             pkg = packages[key]
             deps = pkg.get("dependencies") if isinstance(pkg.get("dependencies"), dict) else {}
@@ -614,8 +620,14 @@ class ManifestParser:
 
 def parse_manifests(files: dict[str, str]) -> ParseResult:
     """Parse all supported manifests. ``files`` maps repository-relative paths to text."""
+    unsupported_lockfiles = {"yarn.lock", "pnpm-lock.yaml", "poetry.lock"}
     limited: dict[str, str] = {}
     for path, text in files.items():
-        if detect_manifest_kind(path) and len(text) <= 5_000_000:
+        name = PurePosixPath(path).name
+        if (
+            detect_manifest_kind(path)
+            or name in unsupported_lockfiles
+            or path.endswith(".txt")
+        ) and len(text) <= 5_000_000:
             limited[path] = text
     return ManifestParser(limited).parse()
