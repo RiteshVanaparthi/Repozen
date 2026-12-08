@@ -10,7 +10,57 @@ from repozen.models import Job
 logger = get_logger("repozen.jobs")
 
 
-def _scan_after_index(db, repository_id: str, ctx: JobContext) -> dict:
+def _maybe_post_pr_summary(
+    db, repository_id: str, pr_number: int, scan_result: dict
+) -> None:
+    from sqlalchemy import select
+
+    from repozen.config import get_settings
+    from repozen.integrations.github import GitHubError, post_pull_request_comment
+    from repozen.models import Integration, Repository
+    from repozen.security import decrypt_secret
+
+    repository = db.get(Repository, repository_id)
+    if repository is None or repository.provider != "github":
+        return
+    integration = db.scalar(
+        select(Integration).where(
+            Integration.workspace_id == repository.workspace_id,
+            Integration.provider == "github",
+        )
+    )
+    if not integration or not integration.post_pr_summary:
+        return
+    token = decrypt_secret(integration.token_encrypted) or get_settings().github_token
+    if not token:
+        return
+    by_sev = scan_result.get("by_severity") or {}
+    new_findings = int(scan_result.get("new_findings", 0))
+    lines = [
+        f"### Repozen Security Scan Summary (`{repository.full_name}`)",
+        "",
+        f"- **Status:** {scan_result.get('status', 'unknown')}",
+        f"- **New findings:** {new_findings}",
+        (
+            f"- **Severity breakdown:** "
+            f"critical={by_sev.get('critical', 0)}, "
+            f"high={by_sev.get('high', 0)}, "
+            f"medium={by_sev.get('medium', 0)}, "
+            f"low={by_sev.get('low', 0)}"
+        ),
+        "",
+        "_Review detailed evidence and remediation steps inside Repozen. "
+        "Secrets are never included in pull-request comments._",
+    ]
+    try:
+        post_pull_request_comment(repository.full_name, pr_number, "\n".join(lines), token)
+    except GitHubError as exc:
+        logger.warning("Failed to post PR summary comment: %s", exc.message)
+
+
+def _scan_after_index(
+    db, repository_id: str, ctx: JobContext, *, trigger: str = "push"
+) -> dict:
     from repozen.models import Repository, Scan, Workspace
     from repozen.scanners.pipeline import run_scan
 
@@ -30,7 +80,7 @@ def _scan_after_index(db, repository_id: str, ctx: JobContext) -> dict:
         workspace_id=repository.workspace_id,
         repository_id=repository.id,
         commit_sha=repository.last_indexed_commit,
-        trigger="push",
+        trigger=trigger[:30],
         status="queued",
         scanners=scanners,
         created_by_id=None,
@@ -72,12 +122,16 @@ def execute_job(job_id: str) -> None:
                     force=bool(job.payload.get("force", False)),
                 )
                 if job.payload.get("scan_after"):
-                    result = {
-                        **result,
-                        "scan": _scan_after_index(
-                            db, job.payload["repository_id"], ctx
-                        ),
-                    }
+                    trigger = str(job.payload.get("trigger") or "push")
+                    scan_result = _scan_after_index(
+                        db, job.payload["repository_id"], ctx, trigger=trigger
+                    )
+                    result = {**result, "scan": scan_result}
+                    pr_number = job.payload.get("pr_number")
+                    if trigger == "pull_request" and pr_number:
+                        _maybe_post_pr_summary(
+                            db, job.payload["repository_id"], int(pr_number), scan_result
+                        )
             elif job.type == "run_scan":
                 from repozen.scanners.pipeline import run_scan
 

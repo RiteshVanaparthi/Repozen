@@ -310,6 +310,49 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
         db.commit()
         return {"ok": True, "event": "ping"}
 
+    if event == "pull_request" and repository is not None:
+        action = str(payload.get("action") or "")
+        pr = payload.get("pull_request")
+        if action not in {"opened", "synchronize", "reopened"} or not isinstance(pr, dict):
+            record.status = "ignored"
+            record.error = f"Pull request action '{action}' does not trigger a scan"
+            record.processed_at = utcnow()
+            db.commit()
+            return {"ok": True, "ignored": True}
+        auto_scan = bool((repository.settings or {}).get("auto_scan")) or bool(
+            integration and integration.auto_scan
+        )
+        if not auto_scan:
+            record.status = "ignored"
+            record.error = "Automatic scanning is disabled"
+            record.processed_at = utcnow()
+            db.commit()
+            return {"ok": True, "ignored": True}
+        pr_number = int(pr.get("number") or payload.get("number") or 0)
+        head_ref = str(((pr.get("head") or {}).get("ref")) or repository.default_branch)
+        repository.settings = {**(repository.settings or {}), "ref": head_ref}
+        repository.status = "indexing"
+        job = enqueue_job(
+            db,
+            job_type="index_repository",
+            payload={
+                "repository_id": repository.id,
+                "scan_after": True,
+                "trigger": "pull_request",
+                "pr_number": pr_number,
+            },
+            workspace_id=repository.workspace_id,
+            repository_id=repository.id,
+            created_by_id=None,
+            message=f"Queued by GitHub PR #{pr_number}",
+            dedupe=True,
+        )
+        record.status = "queued"
+        record.error = redact_text(f"Queued PR #{pr_number} job {job.id}", max_length=300)
+        record.processed_at = utcnow()
+        db.commit()
+        return {"ok": True, "queued": True, "job_id": job.id, "pr_number": pr_number}
+
     if event != "push" or repository is None:
         record.status = "ignored"
         record.error = "Event is not a push for a connected repository"

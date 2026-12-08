@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from repozen.db import as_utc
+from repozen.db import as_utc, utcnow
 from repozen.models import (
     AIProviderConfig,
     AuditLog,
@@ -171,6 +171,9 @@ def finding_summary(finding: Finding, repository_name: str = "") -> dict[str, An
         "assignee_id": finding.assignee_id,
         "labels": finding.labels or [],
         "suppressed_until": iso(finding.suppressed_until),
+        "suppression_active": bool(
+            finding.suppressed_until is not None and finding.suppressed_until > utcnow()
+        ),
         "created_at": iso(finding.created_at),
         "updated_at": iso(finding.updated_at),
     }

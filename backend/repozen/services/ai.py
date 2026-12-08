@@ -20,7 +20,15 @@ from sqlalchemy.orm import Session
 
 from repozen.config import get_settings
 from repozen.errors import ApiError
-from repozen.models import AIProviderConfig, CodeChunk, FileRecord, Finding, Repository
+from repozen.models import (
+    AIProviderConfig,
+    CodeChunk,
+    FileRecord,
+    Finding,
+    FindingOccurrence,
+    Repository,
+    Scan,
+)
 from repozen.security import decrypt_secret, encrypt_secret, redact_text, safe_exception_message
 from repozen.services.repositories import latest_snapshot
 
@@ -106,6 +114,12 @@ class AIResult:
     model: str = ""
     external: bool = False
     context_chars: int = 0
+    insufficient_evidence: bool = False
+    preview_only: bool = False
+    outbound_payload: list[dict[str, str]] | None = None
+    diff: str | None = None
+    diff_validation: dict[str, Any] | None = None
+    rollback_guidance: str | None = None
 
 
 def config_for_workspace(db: Session, workspace_id: str) -> AIProviderConfig | None:
@@ -462,6 +476,7 @@ def ask_question(
     repository: Repository,
     workspace_settings: dict,
     question: str,
+    preview_only: bool = False,
 ) -> AIResult:
     config = config_for_workspace(db, repository.workspace_id)
     ready, reason = provider_ready(config, workspace_settings)
@@ -471,33 +486,53 @@ def ask_question(
     messages, prompt_chars = _build_messages(
         question=question, repository=repository, citations=citations
     )
+    is_external = config.provider == "openai_compatible" and config.external_enabled
+    if preview_only:
+        return AIResult(
+            answer=(
+                "Outbound payload preview generated. "
+                "No request was transmitted to the AI provider."
+            ),
+            citations=citations,
+            provider=config.provider,
+            model=config.model or "",
+            external=is_external,
+            context_chars=prompt_chars,
+            preview_only=True,
+            outbound_payload=messages,
+        )
+    if not citations:
+        terms = _terms(question)
+        searched = ", ".join(terms) if terms else "(no searchable code identifiers)"
+        return AIResult(
+            answer=(
+                "Insufficient repository evidence to answer this question reliably. "
+                f"Searched indexed chunks for: {searched}, but found no matching source lines. "
+                "Ensure the repository is indexed and include specific symbol, "
+                "file, or module names."
+            ),
+            citations=[],
+            provider=config.provider,
+            model=config.model or "",
+            external=is_external,
+            context_chars=0,
+            insufficient_evidence=True,
+        )
     answer, provider, model = _call_provider(config, messages)
     return AIResult(
         answer=answer,
         citations=citations,
         provider=provider,
         model=model,
-        external=config.provider == "openai_compatible" and config.external_enabled,
+        external=is_external,
         context_chars=prompt_chars,
     )
 
 
-def explain_finding(
-    db: Session,
-    *,
-    finding: Finding,
-    repository: Repository,
-    workspace_settings: dict,
-) -> AIResult:
-    config = config_for_workspace(db, finding.workspace_id)
-    ready, reason = provider_ready(config, workspace_settings)
-    if not ready or config is None:
-        raise AIUnavailable(reason)
+def _finding_context_and_citations(
+    db: Session, finding: Finding, repository: Repository
+) -> tuple[str, list[Citation]]:
     evidence = finding.evidence or {}
-    question = (
-        f"Explain this {finding.severity} {finding.category} finding, assess its likely "
-        f"impact in this repository, and give a concrete remediation plan."
-    )
     context_parts = [
         f"Title: {finding.title}",
         f"Scanner: {finding.scanner}; rule: {finding.rule_id}",
@@ -516,7 +551,7 @@ def explain_finding(
     citations = retrieve_citations(
         db, repository, f"{finding.title} {finding_path} {finding.rule_id}"
     )
-    if evidence.get("path") and not citations:
+    if evidence.get("path") and not any(c.path == evidence["path"] for c in citations):
         snapshot = latest_snapshot(db, repository.id)
         if snapshot:
             chunks = db.scalars(
@@ -537,16 +572,240 @@ def explain_finding(
                         excerpt=excerpt,
                     )
                 )
+    return extra, citations
+
+
+def explain_finding(
+    db: Session,
+    *,
+    finding: Finding,
+    repository: Repository,
+    workspace_settings: dict,
+    preview_only: bool = False,
+) -> AIResult:
+    config = config_for_workspace(db, finding.workspace_id)
+    ready, reason = provider_ready(config, workspace_settings)
+    if not ready or config is None:
+        raise AIUnavailable(reason)
+    question = (
+        f"Explain this {finding.severity} {finding.category} finding, assess its likely "
+        f"impact in this repository, and give a concrete remediation plan."
+    )
+    extra, citations = _finding_context_and_citations(db, finding, repository)
     messages, prompt_chars = _build_messages(
         question=question, repository=repository, citations=citations, extra=extra
     )
+    is_external = config.provider == "openai_compatible" and config.external_enabled
+    if preview_only:
+        return AIResult(
+            answer=(
+                "Outbound payload preview generated. "
+                "No request was transmitted to the AI provider."
+            ),
+            citations=citations,
+            provider=config.provider,
+            model=config.model or "",
+            external=is_external,
+            context_chars=prompt_chars,
+            preview_only=True,
+            outbound_payload=messages,
+        )
     answer, provider, model = _call_provider(config, messages)
     return AIResult(
         answer=answer,
         citations=citations,
         provider=provider,
         model=model,
-        external=config.provider == "openai_compatible" and config.external_enabled,
+        external=is_external,
+        context_chars=prompt_chars,
+    )
+
+
+def _extract_and_validate_diff(
+    answer: str, *, expected_path: str | None, valid_paths: set[str]
+) -> tuple[str | None, dict[str, Any]]:
+    match = re.search(r"```(?:diff|patch)?\s*\n([\s\S]*?)```", answer)
+    diff_text = match.group(1).strip() if match else ""
+    if not diff_text and ("--- " in answer and "+++ " in answer and "@@ " in answer):
+        diff_text = answer
+    if not diff_text:
+        return None, {"valid": False, "reason": "No unified diff block was returned", "files": []}
+    files = []
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            target = line[4:].strip().removeprefix("b/").split("\t")[0]
+            if target and target != "/dev/null":
+                files.append(target)
+    has_hunk = any(line.startswith("@@ ") for line in diff_text.splitlines())
+    in_repo = bool(files) and all(f in valid_paths for f in files) if valid_paths else bool(files)
+    matches_expected = (expected_path in files) if expected_path and files else True
+    valid = has_hunk and bool(files) and in_repo
+    reason = "Unified diff validated against indexed repository paths"
+    if not has_hunk:
+        reason = "Diff is missing @@ hunk headers"
+    elif not files:
+        reason = "Diff is missing +++ target file headers"
+    elif not in_repo:
+        reason = "Diff references a file path not found in the indexed repository snapshot"
+    elif not matches_expected:
+        reason = f"Diff modifies {files} instead of primary finding path {expected_path}"
+    return redact_text(diff_text, max_length=12_000), {
+        "valid": valid,
+        "has_hunk_headers": has_hunk,
+        "matches_indexed_files": in_repo,
+        "matches_expected_path": matches_expected,
+        "files": files[:10],
+        "reason": reason,
+    }
+
+
+def propose_fix(
+    db: Session,
+    *,
+    finding: Finding,
+    repository: Repository,
+    workspace_settings: dict,
+    preview_only: bool = False,
+) -> AIResult:
+    config = config_for_workspace(db, finding.workspace_id)
+    ready, reason = provider_ready(config, workspace_settings)
+    if not ready or config is None:
+        raise AIUnavailable(reason)
+    evidence = finding.evidence or {}
+    expected_path = str(evidence.get("path") or finding.manifest_path or "") or None
+    question = (
+        f"Draft a minimal, safe unified diff patch to remediate this {finding.severity} "
+        f"{finding.category} finding, list the exact lines/files changed, and suggest unit "
+        "tests to verify the fix. Wrap the patch in a ```diff fenced block."
+    )
+    extra, citations = _finding_context_and_citations(db, finding, repository)
+    messages, prompt_chars = _build_messages(
+        question=question, repository=repository, citations=citations, extra=extra
+    )
+    is_external = config.provider == "openai_compatible" and config.external_enabled
+    rollback = (
+        "Review the proposed diff manually. Apply locally on a feature branch, run your test "
+        "suite, and revert with `git checkout -- <file>` or `git revert <commit>` if needed."
+    )
+    if preview_only:
+        return AIResult(
+            answer=(
+                "Outbound payload preview generated. "
+                "No request was transmitted to the AI provider."
+            ),
+            citations=citations,
+            provider=config.provider,
+            model=config.model or "",
+            external=is_external,
+            context_chars=prompt_chars,
+            preview_only=True,
+            outbound_payload=messages,
+            rollback_guidance=rollback,
+        )
+    answer, provider, model = _call_provider(config, messages)
+    snapshot = latest_snapshot(db, repository.id)
+    valid_paths: set[str] = set()
+    if snapshot:
+        valid_paths = set(
+            db.scalars(select(FileRecord.path).where(FileRecord.snapshot_id == snapshot.id)).all()
+        )
+    diff, validation = _extract_and_validate_diff(
+        answer, expected_path=expected_path, valid_paths=valid_paths
+    )
+    return AIResult(
+        answer=answer,
+        citations=citations,
+        provider=provider,
+        model=model,
+        external=is_external,
+        context_chars=prompt_chars,
+        diff=diff,
+        diff_validation=validation,
+        rollback_guidance=rollback,
+    )
+
+
+def summarise_scan(
+    db: Session,
+    *,
+    scan: Scan,
+    repository: Repository,
+    workspace_settings: dict,
+    preview_only: bool = False,
+) -> AIResult:
+    config = config_for_workspace(db, scan.workspace_id)
+    ready, reason = provider_ready(config, workspace_settings)
+    if not ready or config is None:
+        raise AIUnavailable(reason)
+    occ_finding_ids = list(
+        db.scalars(
+            select(FindingOccurrence.finding_id).where(FindingOccurrence.scan_id == scan.id)
+        ).all()
+    )
+    top_findings = (
+        list(
+            db.scalars(
+                select(Finding)
+                .where(Finding.id.in_(occ_finding_ids))
+                .order_by(Finding.priority_score.desc())
+                .limit(15)
+            ).all()
+        )
+        if occ_finding_ids
+        else []
+    )
+    lines = [
+        f"Scan {scan.id} on commit {scan.commit_sha or 'unknown'} (status={scan.status})",
+        f"Scanners: {', '.join(scan.scanners or [])}",
+    ]
+    citations: list[Citation] = []
+    for idx, f in enumerate(top_findings, start=1):
+        ev = f.evidence or {}
+        path = str(ev.get("path") or f.manifest_path or "repository")
+        line = int(ev.get("start_line") or 1)
+        lines.append(
+            f"[C{idx}] ({f.severity}, priority={f.priority_score}) {f.title} at {path}:{line}"
+        )
+        citations.append(
+            Citation(
+                id=f"C{idx}",
+                path=path,
+                language=f.category,
+                start_line=line,
+                end_line=int(ev.get("end_line") or line),
+                excerpt=redact_text(str(ev.get("snippet") or f.description)[:400], max_length=400),
+            )
+        )
+    extra = redact_text("\n".join(lines), max_length=6000)
+    question = (
+        "Summarise this security scan, rank the top remediation priorities using [C#] citations, "
+        "and note any coverage gaps."
+    )
+    messages, prompt_chars = _build_messages(
+        question=question, repository=repository, citations=citations, extra=extra
+    )
+    is_external = config.provider == "openai_compatible" and config.external_enabled
+    if preview_only:
+        return AIResult(
+            answer=(
+                "Outbound payload preview generated. "
+                "No request was transmitted to the AI provider."
+            ),
+            citations=citations,
+            provider=config.provider,
+            model=config.model or "",
+            external=is_external,
+            context_chars=prompt_chars,
+            preview_only=True,
+            outbound_payload=messages,
+        )
+    answer, provider, model = _call_provider(config, messages)
+    return AIResult(
+        answer=answer,
+        citations=citations,
+        provider=provider,
+        model=model,
+        external=is_external,
         context_chars=prompt_chars,
     )
 

@@ -1,0 +1,396 @@
+"""Findings history, scan comparison, report provenance, AI safety, and GitHub webhook tests."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import json
+import zipfile
+
+from conftest import csrf_headers, register, workspace_id
+from fastapi.testclient import TestClient
+
+from repozen.jobs.queue import wait_for_job
+from repozen.models import Integration, Repository
+from repozen.security import encrypt_secret
+from repozen.storage import zip_path
+
+API = "/api/v1"
+
+
+def _make_zip(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path, content in files.items():
+            zf.writestr(path, content)
+    return buf.getvalue()
+
+
+def test_finding_search_history_compare_and_provenance_reports(client: TestClient) -> None:
+    data = register(client)
+    ws = workspace_id(data)
+    hdrs = csrf_headers(client)
+
+    up = client.post(
+        f"{API}/workspaces/{ws}/repositories/upload",
+        files={
+            "file": (
+                "app.zip",
+                _make_zip({"app/main.py": "def run(x):\n    return eval(x)\n"}),
+                "application/zip",
+            )
+        },
+        headers=hdrs,
+    )
+    assert up.status_code == 202
+    repo_id = up.json()["repository"]["id"]
+    wait_for_job(up.json()["job"]["id"], timeout=30)
+
+    s1 = client.post(f"{API}/repositories/{repo_id}/scans", json={}, headers=hdrs).json()
+    wait_for_job(s1["job"]["id"], timeout=30)
+    scan1_id = s1["scan"]["id"]
+
+    # Search findings by path query (?q=main.py)
+    search_res = client.get(
+        f"{API}/workspaces/{ws}/findings", params={"q": "main.py"}
+    )
+    assert search_res.status_code == 200
+    assert search_res.json()["total"] == 1
+    finding_id = search_res.json()["items"][0]["id"]
+
+    # Update status and check /findings/{id}/history
+    client.patch(
+        f"{API}/findings/{finding_id}",
+        json={"status": "in_review", "note": "Investigating"},
+        headers=hdrs,
+    )
+    hist = client.get(f"{API}/findings/{finding_id}/history")
+    assert hist.status_code == 200
+    assert len(hist.json()["history"]) >= 2
+    assert len(hist.json()["occurrences"]) == 1
+
+    # Add a second issue in a second scan and compare scans
+    zip_path(repo_id).write_bytes(
+        _make_zip(
+            {
+                "app/main.py": "def run(x):\n    return str(x)\n",
+                "app/other.py": "import pickle\ndef load(b):\n    return pickle.loads(b)\n",
+            }
+        )
+    )
+    ri = client.post(
+        f"{API}/repositories/{repo_id}/index", params={"force": "true"}, headers=hdrs
+    ).json()
+    wait_for_job(ri["job"]["id"], timeout=30)
+    s2 = client.post(f"{API}/repositories/{repo_id}/scans", json={}, headers=hdrs).json()
+    wait_for_job(s2["job"]["id"], timeout=30)
+    scan2_id = s2["scan"]["id"]
+
+    cmp_resp = client.get(
+        f"{API}/repositories/{repo_id}/scans/compare",
+        params={"base": scan1_id, "head": scan2_id},
+    )
+    assert cmp_resp.status_code == 200, cmp_resp.text
+    cmp_body = cmp_resp.json()
+    assert cmp_body["summary"]["new"] == 1
+    assert cmp_body["summary"]["resolved"] == 1
+
+    # Trends endpoint reflects real persisted scans
+    trends = client.get(f"{API}/workspaces/{ws}/trends").json()
+    assert len(trends["items"]) == 2
+
+    # Exports & reports include provenance metadata
+    json_export = client.post(
+        f"{API}/workspaces/{ws}/exports",
+        json={"format": "json", "repository_id": repo_id},
+        headers=hdrs,
+    )
+    assert json_export.status_code == 200
+    parsed = json_export.json()
+    assert parsed["provenance"]["commit_sha"]
+    assert parsed["provenance"]["enabled_scanners"]
+    assert "tool_versions" in parsed["provenance"]
+
+    sarif_export = client.post(
+        f"{API}/workspaces/{ws}/exports",
+        json={"format": "sarif", "repository_id": repo_id},
+        headers=hdrs,
+    )
+    assert sarif_export.status_code == 200
+    sarif = sarif_export.json()
+    assert sarif["version"] == "2.1.0"
+    assert sarif["runs"][0]["properties"]["commit_sha"]
+
+    html_report = client.post(
+        f"{API}/workspaces/{ws}/reports",
+        json={"format": "html", "repository_id": repo_id},
+        headers=hdrs,
+    )
+    assert html_report.status_code == 200
+    assert "Scan Provenance" in html_report.text
+
+    pdf_report = client.post(
+        f"{API}/workspaces/{ws}/reports",
+        json={"format": "pdf", "repository_id": repo_id},
+        headers=hdrs,
+    )
+    assert pdf_report.status_code == 200
+    assert pdf_report.content.startswith(b"%PDF")
+
+
+def test_ai_privacy_preview_insufficient_evidence_and_propose_fix(
+    client: TestClient, monkeypatch
+) -> None:
+    data = register(client)
+    ws = workspace_id(data)
+    hdrs = csrf_headers(client)
+
+    up = client.post(
+        f"{API}/workspaces/{ws}/repositories/upload",
+        files={
+            "file": (
+                "ai-repo.zip",
+                _make_zip(
+                    {
+                        "README.md": "# AI Repo\n",
+                        "app/main.py": "def run_expr(user_data):\n    return eval(user_data)\n",
+                        "app/secret.py": 'TOKEN = "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"\n',
+                    }
+                ),
+            )
+        },
+        headers=hdrs,
+    )
+    repo_id = up.json()["repository"]["id"]
+    wait_for_job(up.json()["job"]["id"], timeout=30)
+    scan_res = client.post(f"{API}/repositories/{repo_id}/scans", json={}, headers=hdrs).json()
+    wait_for_job(scan_res["job"]["id"], timeout=30)
+    scan_id = scan_res["scan"]["id"]
+    findings = client.get(f"{API}/repositories/{repo_id}/findings").json()["items"]
+    sast_finding = next(f for f in findings if f["category"] == "sast")
+
+    # 1. AI is disabled by default
+    ask_disabled = client.post(
+        f"{API}/workspaces/{ws}/ai/answer",
+        json={"repository_id": repo_id, "question": "How does run_expr work?"},
+        headers=hdrs,
+    )
+    assert ask_disabled.status_code == 409
+
+    # 2. External AI cannot be enabled without workspace opt-in & disclosure ack
+    ext_no_ws = client.put(
+        f"{API}/workspaces/{ws}/ai/config",
+        json={
+            "provider": "openai_compatible",
+            "base_url": "https://api.openai.com/v1",
+            "model": "gpt-4o-mini",
+            "external_enabled": True,
+            "disclosure_ack": True,
+        },
+        headers=hdrs,
+    )
+    assert ext_no_ws.status_code == 403
+
+    # 3. Configure local Ollama provider
+    cfg = client.put(
+        f"{API}/workspaces/{ws}/ai/config",
+        json={"provider": "ollama", "model": "llama3.1"},
+        headers=hdrs,
+    )
+    assert cfg.status_code == 200
+    assert cfg.json()["available"] is True
+    assert cfg.json()["external"] is False
+
+    # 4. Outbound payload preview redacts secrets and does NOT invoke provider
+    calls: list[list[dict[str, str]]] = []
+
+    def fake_provider(config, messages):
+        calls.append(messages)
+        return (
+            "Replace `eval(user_data)` with `ast.literal_eval` [C1].\n\n"
+            "```diff\n"
+            "--- a/app/main.py\n"
+            "+++ b/app/main.py\n"
+            "@@ -1,2 +1,3 @@\n"
+            "+import ast\n"
+            " def run_expr(user_data):\n"
+            "-    return eval(user_data)\n"
+            "+    return ast.literal_eval(user_data)\n"
+            "```\n",
+            "ollama",
+            "llama3.1",
+        )
+
+    monkeypatch.setattr("repozen.services.ai._call_provider", fake_provider)
+
+    preview = client.post(
+        f"{API}/workspaces/{ws}/ai/answer",
+        json={
+            "repository_id": repo_id,
+            "question": "Check TOKEN ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD in secret.py",
+            "preview_only": True,
+        },
+        headers=hdrs,
+    )
+    assert preview.status_code == 200
+    p_body = preview.json()
+    assert p_body["preview_only"] is True
+    assert len(calls) == 0
+    serialized_payload = json.dumps(p_body["outbound_payload"])
+    assert "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD" not in serialized_payload
+    assert "untrusted data" in serialized_payload
+
+    # 5. Insufficient evidence returns honestly without calling provider
+    no_ev = client.post(
+        f"{API}/workspaces/{ws}/ai/answer",
+        json={"repository_id": repo_id, "question": "Where is kubernetes helm chart configured?"},
+        headers=hdrs,
+    )
+    assert no_ev.status_code == 200
+    assert no_ev.json()["insufficient_evidence"] is True
+    assert len(calls) == 0
+
+    # 6. Cited answer
+    answered = client.post(
+        f"{API}/workspaces/{ws}/ai/answer",
+        json={"repository_id": repo_id, "question": "What does run_expr do?"},
+        headers=hdrs,
+    )
+    assert answered.status_code == 200
+    assert len(answered.json()["citations"]) >= 1
+    assert answered.json()["insufficient_evidence"] is False
+
+    # 7. Propose fix returns validated unified diff & rollback guidance
+    fix = client.post(
+        f"{API}/workspaces/{ws}/ai/propose-fix",
+        json={"finding_id": sast_finding["id"]},
+        headers=hdrs,
+    )
+    assert fix.status_code == 200, fix.text
+    fix_body = fix.json()
+    assert fix_body["advisory"] is True
+    assert fix_body["diff_validation"]["valid"] is True
+    assert "app/main.py" in fix_body["diff_validation"]["files"]
+    assert fix_body["rollback_guidance"]
+
+    # 8. Summarise scan
+    summary = client.post(
+        f"{API}/workspaces/{ws}/ai/summarise-scan",
+        json={"scan_id": scan_id},
+        headers=hdrs,
+    )
+    assert summary.status_code == 200
+    assert len(summary.json()["citations"]) >= 1
+
+
+def test_github_webhook_signature_replay_and_pr_automation(
+    client: TestClient, monkeypatch
+) -> None:
+    data = register(client)
+    ws = workspace_id(data)
+    secret = "whsec_test_secret_12345"  # noqa: S105 - test webhook HMAC secret
+
+    from repozen.db import session_scope
+
+    with session_scope() as db:
+        repo = Repository(
+            workspace_id=ws,
+            provider="github",
+            owner="acme",
+            name="demo-service",
+            full_name="acme/demo-service",
+            visibility="private",
+            default_branch="main",
+            status="ready",
+            settings={"ref": "main", "auto_scan": True},
+        )
+        db.add(repo)
+        integration = Integration(
+            workspace_id=ws,
+            provider="github",
+            kind="pat",
+            external_account="acme-bot",
+            token_encrypted=encrypt_secret("ghp_dummy_token_for_test_only_1234567890"),
+            webhook_secret_encrypted=encrypt_secret(secret),
+            auto_scan=True,
+            post_pr_summary=True,
+        )
+        db.add(integration)
+        db.commit()
+        repo_id = repo.id
+
+    pr_payload = json.dumps(
+        {
+            "action": "opened",
+            "number": 42,
+            "repository": {"full_name": "acme/demo-service"},
+            "pull_request": {
+                "number": 42,
+                "head": {"ref": "feat/security", "sha": "abc12345"},
+            },
+        }
+    ).encode("utf-8")
+
+    # Invalid signature rejected
+    bad_sig = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-1",
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": "sha256=deadbeef",
+        },
+    )
+    assert bad_sig.status_code == 401
+
+    queued_jobs: list[str] = []
+    monkeypatch.setattr("repozen.jobs.queue.dispatch_job", lambda jid: queued_jobs.append(jid))
+
+    sig = "sha256=" + hmac.new(secret.encode(), pr_payload, hashlib.sha256).hexdigest()
+    ok = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-42",
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert ok.status_code == 202, ok.text
+    assert ok.json()["queued"] is True
+    assert ok.json()["pr_number"] == 42
+    assert len(queued_jobs) == 1
+
+    # Replay with same X-GitHub-Delivery deduplicated
+    replay = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-42",
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert replay.status_code == 202
+    assert replay.json()["duplicate"] is True
+    assert len(queued_jobs) == 1
+
+    # Verify _maybe_post_pr_summary respects opt-in and posts redacted comment
+    posted: list[tuple[str, int, str]] = []
+    monkeypatch.setattr(
+        "repozen.integrations.github.post_pull_request_comment",
+        lambda full_name, pr_num, body, _tok: posted.append((full_name, pr_num, body)) or {"id": 1},
+    )
+    from repozen.jobs.tasks import _maybe_post_pr_summary
+
+    with session_scope() as db:
+        _maybe_post_pr_summary(
+            db,
+            repo_id,
+            42,
+            {"status": "succeeded", "new_findings": 1, "by_severity": {"high": 1}},
+        )
+    assert len(posted) == 1
+    assert posted[0][0] == "acme/demo-service" and posted[0][1] == 42
+    assert "high=1" in posted[0][2]

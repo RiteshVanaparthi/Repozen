@@ -13,10 +13,10 @@ from repozen.constants import Role, ScanStatus
 from repozen.db import get_db, utcnow
 from repozen.errors import ApiError, bad_request, conflict, not_found
 from repozen.jobs.queue import cancel_job, enqueue_job
-from repozen.models import Job, Scan
+from repozen.models import Finding, FindingOccurrence, Job, Repository, Scan
 from repozen.schemas import ScanCreate
-from repozen.serializers import job_dict, scan_dict
-from repozen.services.access import require_repository
+from repozen.serializers import finding_summary, job_dict, scan_dict
+from repozen.services.access import require_repository, require_workspace
 from repozen.services.audit import record_audit
 from repozen.services.repositories import latest_snapshot, scan_with_runs
 
@@ -122,6 +122,129 @@ def list_scans(
         "page": page,
         "page_size": page_size,
     }
+
+
+@router.get("/repositories/{repository_id}/scans/compare")
+def compare_scans(
+    repository_id: str,
+    base: str = Query(..., description="Base scan ID"),
+    head: str = Query(..., description="Head scan ID"),
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    repo, _access = require_repository(db, context.user, repository_id)
+    base_scan = db.get(Scan, base)
+    head_scan = db.get(Scan, head)
+    if (
+        not base_scan
+        or not head_scan
+        or base_scan.repository_id != repo.id
+        or head_scan.repository_id != repo.id
+    ):
+        raise not_found("Scan")
+
+    base_occ = set(
+        db.scalars(
+            select(FindingOccurrence.finding_id).where(FindingOccurrence.scan_id == base_scan.id)
+        ).all()
+    )
+    head_occ = set(
+        db.scalars(
+            select(FindingOccurrence.finding_id).where(FindingOccurrence.scan_id == head_scan.id)
+        ).all()
+    )
+    all_ids = base_occ | head_occ
+    findings_by_id = {
+        f.id: f
+        for f in db.scalars(select(Finding).where(Finding.id.in_(all_ids))).all()
+    } if all_ids else {}
+
+    new_ids = sorted(head_occ - base_occ)
+    resolved_ids = sorted(base_occ - head_occ)
+    common_ids = sorted(base_occ & head_occ)
+
+    new_items = []
+    reopened_items = []
+    for fid in new_ids:
+        f = findings_by_id.get(fid)
+        if not f:
+            continue
+        summary = finding_summary(f, repo.full_name)
+        if f.status == "reopened":
+            reopened_items.append(summary)
+        else:
+            new_items.append(summary)
+
+    resolved_items = [
+        finding_summary(findings_by_id[fid], repo.full_name)
+        for fid in resolved_ids
+        if fid in findings_by_id
+    ]
+    unchanged_items = [
+        finding_summary(findings_by_id[fid], repo.full_name)
+        for fid in common_ids
+        if fid in findings_by_id
+    ]
+    return {
+        "base_scan": scan_dict(base_scan),
+        "head_scan": scan_dict(head_scan),
+        "summary": {
+            "new": len(new_items),
+            "reopened": len(reopened_items),
+            "resolved": len(resolved_items),
+            "unchanged": len(unchanged_items),
+        },
+        "new": new_items,
+        "reopened": reopened_items,
+        "resolved": resolved_items,
+        "unchanged": unchanged_items,
+    }
+
+
+@router.get("/workspaces/{workspace_id}/trends")
+def workspace_scan_trends(
+    workspace_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    require_workspace(db, context.user, workspace_id)
+    scans = list(
+        db.scalars(
+            select(Scan)
+            .where(
+                Scan.workspace_id == workspace_id,
+                Scan.status == ScanStatus.SUCCEEDED.value,
+            )
+            .order_by(Scan.created_at.desc())
+            .limit(limit)
+        ).all()
+    )
+    repo_ids = {s.repository_id for s in scans}
+    repos = {
+        r.id: r.full_name
+        for r in db.scalars(select(Repository).where(Repository.id.in_(repo_ids))).all()
+    } if repo_ids else {}
+    points = []
+    for s in reversed(scans):
+        stats = s.stats or {}
+        by_sev = stats.get("by_severity") or {}
+        points.append(
+            {
+                "scan_id": s.id,
+                "repository_id": s.repository_id,
+                "repository_name": repos.get(s.repository_id, ""),
+                "commit_sha": s.commit_sha,
+                "created_at": s.created_at.isoformat() + "Z",
+                "new_findings": int(stats.get("new_findings", 0)),
+                "fixed_findings": int(stats.get("fixed_findings", 0)),
+                "critical": int(by_sev.get("critical", 0)),
+                "high": int(by_sev.get("high", 0)),
+                "medium": int(by_sev.get("medium", 0)),
+                "low": int(by_sev.get("low", 0)),
+            }
+        )
+    return {"items": points}
 
 
 @router.get("/scans/{scan_id}")

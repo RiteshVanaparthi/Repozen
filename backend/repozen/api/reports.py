@@ -13,8 +13,9 @@ from repozen.api.deps import AuthContext, client_ip, enforce_rate_limit, get_aut
 from repozen.api.findings import _finding_filters
 from repozen.db import get_db
 from repozen.errors import bad_request
-from repozen.models import Finding, Repository
+from repozen.models import Finding, Repository, RepositorySnapshot, Scan, ScannerRun
 from repozen.schemas import ExportRequest, ReportRequest
+from repozen.serializers import iso
 from repozen.services.access import require_repository, require_workspace
 from repozen.services.audit import record_audit
 from repozen.services.exports import (
@@ -72,6 +73,71 @@ def _load_findings(
     return findings, names
 
 
+def _build_provenance(
+    db: Session, *, workspace_id: str, repository_id: str | None
+) -> dict:
+    scan_stmt = (
+        select(Scan)
+        .where(Scan.workspace_id == workspace_id)
+        .order_by(Scan.created_at.desc())
+    )
+    if repository_id:
+        scan_stmt = scan_stmt.where(Scan.repository_id == repository_id)
+    latest_scan = db.scalar(scan_stmt.limit(1))
+    snap_stmt = (
+        select(RepositorySnapshot)
+        .join(Repository, Repository.id == RepositorySnapshot.repository_id)
+        .where(Repository.workspace_id == workspace_id)
+        .order_by(RepositorySnapshot.created_at.desc())
+    )
+    if repository_id:
+        snap_stmt = snap_stmt.where(RepositorySnapshot.repository_id == repository_id)
+    latest_snap = db.scalar(snap_stmt.limit(1))
+
+    tool_versions: dict[str, str] = {}
+    limitations: list[str] = []
+    skipped_items: dict[str, int] = {}
+    if latest_snap and isinstance(latest_snap.stats, dict):
+        tv = latest_snap.stats.get("tool_versions") or {}
+        if isinstance(tv, dict):
+            tool_versions.update({str(k): str(v) for k, v in tv.items()})
+        sk = latest_snap.stats.get("skipped") or {}
+        if isinstance(sk, dict):
+            skipped_items = {str(k): int(v) for k, v in sk.items() if isinstance(v, int)}
+        for w in (latest_snap.stats.get("warnings") or [])[:10]:
+            limitations.append(str(w))
+
+    enabled_scanners: list[str] = []
+    if latest_scan:
+        enabled_scanners = [str(s) for s in (latest_scan.scanners or [])]
+        runs = db.scalars(
+            select(ScannerRun).where(ScannerRun.scan_id == latest_scan.id)
+        ).all()
+        for run in runs:
+            tool_name = str((run.stats or {}).get("tool") or run.scanner)
+            tool_ver = (run.stats or {}).get("version") or run.version
+            if tool_ver:
+                tool_versions[tool_name] = str(tool_ver)
+            for w in (run.warnings or [])[:5]:
+                limitations.append(str(w))
+
+    return {
+        "scan_id": latest_scan.id if latest_scan else None,
+        "scan_timestamp": iso(latest_scan.finished_at or latest_scan.created_at)
+        if latest_scan
+        else None,
+        "commit_sha": (
+            latest_scan.commit_sha
+            if latest_scan and latest_scan.commit_sha
+            else (latest_snap.commit_sha if latest_snap else None)
+        ),
+        "enabled_scanners": enabled_scanners,
+        "tool_versions": tool_versions,
+        "skipped_items": skipped_items,
+        "limitations": list(dict.fromkeys(limitations))[:15],
+    }
+
+
 def _render(
     fmt: str,
     *,
@@ -81,6 +147,7 @@ def _render(
     user_label: str,
     repository_name: str | None,
     filters: dict,
+    provenance: dict,
 ) -> tuple[bytes, str, str]:
     if fmt not in MEDIA_TYPES:
         raise bad_request("Unsupported export format")
@@ -94,16 +161,25 @@ def _render(
             workspace_id=workspace_id,
             generated_by=user_label,
             filters=filters,
+            provenance=provenance,
         )
     elif fmt == "sarif":
-        content = render_sarif(rows)
+        content = render_sarif(rows, provenance=provenance)
     elif fmt == "html":
         content = render_html(
-            rows, title=title, workspace_id=workspace_id, generated_by=user_label
+            rows,
+            title=title,
+            workspace_id=workspace_id,
+            generated_by=user_label,
+            provenance=provenance,
         )
     else:
         content = render_pdf(
-            rows, title=title, workspace_id=workspace_id, generated_by=user_label
+            rows,
+            title=title,
+            workspace_id=workspace_id,
+            generated_by=user_label,
+            provenance=provenance,
         )
     base = repository_name or workspace_id
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -135,6 +211,9 @@ def export_findings(
         severity=payload.severity,
         category=payload.category,
     )
+    provenance = _build_provenance(
+        db, workspace_id=workspace_id, repository_id=payload.repository_id
+    )
     content, media_type, filename = _render(
         payload.format,
         findings=findings,
@@ -148,6 +227,7 @@ def export_findings(
             "severity": payload.severity,
             "category": payload.category,
         },
+        provenance=provenance,
     )
     record_audit(
         db,
@@ -194,6 +274,9 @@ def create_report(
         severity=None,
         category=None,
     )
+    provenance = _build_provenance(
+        db, workspace_id=workspace_id, repository_id=payload.repository_id
+    )
     content, media_type, filename = _render(
         payload.format,
         findings=findings,
@@ -202,6 +285,7 @@ def create_report(
         user_label=context.user.name or context.user.email,
         repository_name=repository_name,
         filters={"repository_id": payload.repository_id},
+        provenance=provenance,
     )
     record_audit(
         db,

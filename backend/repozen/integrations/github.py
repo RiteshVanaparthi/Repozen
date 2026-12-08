@@ -249,6 +249,30 @@ def fetch_repository_archive(
     }
 
 
+def post_pull_request_comment(
+    full_name: str, pr_number: int, body: str, token: str | None
+) -> dict[str, Any]:
+    """Post a redacted scan summary comment to a GitHub pull request."""
+    auth_token = token or configured_token()
+    if not auth_token:
+        raise GitHubError(GITHUB_NOT_CONFIGURED, 400)
+    owner, name = validate_full_name(full_name)
+    safe_body = redact_text(body, max_length=60_000)
+    try:
+        with _client() as client:
+            response = client.post(
+                f"/repos/{owner}/{name}/issues/{int(pr_number)}/comments",
+                headers=_headers(auth_token),
+                json={"body": safe_body},
+            )
+    except httpx.HTTPError as exc:
+        raise GitHubError(f"Could not reach GitHub: {exc}", 502) from exc
+    if response.status_code >= 400:
+        _handle_error(response)
+    data = response.json()
+    return {"id": data.get("id"), "html_url": data.get("html_url")}
+
+
 def verify_webhook_signature(secret: str, body: bytes, signature_header: str | None) -> bool:
     import hashlib
     import hmac

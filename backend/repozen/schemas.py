@@ -230,10 +230,17 @@ class AIConfigUpdate(BaseModel):
 class AIAnswerRequest(BaseModel):
     repository_id: str
     question: str = Field(min_length=3, max_length=4000)
+    preview_only: bool = False
 
 
 class AIFindingRequest(BaseModel):
     finding_id: str
+    preview_only: bool = False
+
+
+class AISummariseScanRequest(BaseModel):
+    scan_id: str
+    preview_only: bool = False
 
 
 class FindingEvidenceOut(BaseModel):

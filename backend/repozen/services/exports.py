@@ -77,6 +77,7 @@ def render_json(
     workspace_id: str,
     generated_by: str,
     filters: dict[str, Any] | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> bytes:
     payload = {
         "format": "repozen-findings",
@@ -85,6 +86,7 @@ def render_json(
         "generated_by": generated_by,
         "workspace_id": workspace_id,
         "filters": filters or {},
+        "provenance": provenance or {},
         "count": len(rows),
         "findings": rows,
     }
@@ -100,7 +102,9 @@ SARIF_LEVEL = {
 }
 
 
-def render_sarif(rows: list[dict[str, Any]]) -> bytes:
+def render_sarif(
+    rows: list[dict[str, Any]], provenance: dict[str, Any] | None = None
+) -> bytes:
     rules: dict[str, dict[str, Any]] = {}
     results = []
     for row in rows:
@@ -164,6 +168,7 @@ def render_sarif(rows: list[dict[str, Any]]) -> bytes:
                     }
                 },
                 "results": results,
+                "properties": provenance or {},
             }
         ],
     }
@@ -176,7 +181,35 @@ def render_html(
     title: str,
     workspace_id: str,
     generated_by: str,
+    provenance: dict[str, Any] | None = None,
 ) -> bytes:
+    prov = provenance or {}
+    prov_lines = []
+    if prov.get("commit_sha"):
+        sha = html.escape(str(prov["commit_sha"]))
+        prov_lines.append(f"<li><strong>Commit SHA</strong>: {sha}</li>")
+    if prov.get("scan_timestamp"):
+        prov_lines.append(
+            f"<li><strong>Latest Scan</strong>: {html.escape(str(prov['scan_timestamp']))}</li>"
+        )
+    if prov.get("enabled_scanners"):
+        scanners_str = ", ".join(str(s) for s in prov["enabled_scanners"])
+        prov_lines.append(f"<li><strong>Active Scanners</strong>: {html.escape(scanners_str)}</li>")
+    if prov.get("tool_versions"):
+        tv_str = ", ".join(f"{k}={v}" for k, v in prov["tool_versions"].items())
+        prov_lines.append(f"<li><strong>Tool Versions</strong>: {html.escape(tv_str)}</li>")
+    if prov.get("skipped_items"):
+        skipped = html.escape(json.dumps(prov["skipped_items"]))
+        prov_lines.append(f"<li><strong>Skipped Items</strong>: {skipped}</li>")
+    if prov.get("limitations"):
+        lims = "; ".join(str(item) for item in prov["limitations"][:10])
+        prov_lines.append(f"<li><strong>Coverage Limitations</strong>: {html.escape(lims)}</li>")
+    prov_html = (
+        "<div class='prov'><h2>Scan Provenance &amp; Coverage</h2>"
+        f"<ul>{''.join(prov_lines)}</ul></div>"
+        if prov_lines
+        else ""
+    )
     counts: dict[str, int] = {}
     statuses: dict[str, int] = {}
     for row in rows:
@@ -236,6 +269,7 @@ th {{ background: #f9fafb; font-weight: 600; }}
 <h1>{html.escape(title)}</h1>
 <div class="meta">Generated {html.escape(datetime.now(UTC).isoformat())} by
 {html.escape(generated_by)} &middot; workspace {html.escape(workspace_id)}</div>
+{prov_html}
 <div class="cards">
 <div><h2>Severity</h2><ul>{summary or '<li>None</li>'}</ul></div>
 <div><h2>Status</h2><ul>{status_html or '<li>None</li>'}</ul></div>
@@ -262,43 +296,82 @@ def render_pdf(
     title: str,
     workspace_id: str,
     generated_by: str,
+    provenance: dict[str, Any] | None = None,
 ) -> bytes:
     from fpdf import FPDF
+    from fpdf.enums import WrapMode
 
     pdf = FPDF(format="A4")
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Helvetica", "B", 16)
-    pdf.multi_cell(0, 8, _pdf_text(title, 200))
+    pdf.multi_cell(pdf.epw, 8, _pdf_text(title, 200), wrapmode=WrapMode.CHAR)
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Helvetica", "", 8)
     pdf.set_text_color(100, 100, 100)
     pdf.multi_cell(
-        0,
+        pdf.epw,
         5,
         _pdf_text(
             f"Generated {datetime.now(UTC).isoformat()} by {generated_by} "
             f"| workspace {workspace_id} | {len(rows)} findings",
             300,
         ),
+        wrapmode=WrapMode.CHAR,
     )
     pdf.ln(3)
     severity_counts: dict[str, int] = {}
     for row in rows:
         severity_counts[str(row["severity"])] = severity_counts.get(str(row["severity"]), 0) + 1
     pdf.set_text_color(20, 20, 20)
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Helvetica", "B", 10)
     pdf.cell(0, 6, "Summary", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Helvetica", "", 9)
     summary_text = ", ".join(f"{key}: {value}" for key, value in sorted(severity_counts.items()))
-    pdf.multi_cell(0, 5, _pdf_text(summary_text or "No findings", 500))
+    pdf.multi_cell(pdf.epw, 5, _pdf_text(summary_text or "No findings", 500))
+    prov = provenance or {}
+    if prov:
+        pdf.ln(2)
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.cell(0, 5, "Scan Provenance & Limitations", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "", 8)
+        prov_parts = []
+        if prov.get("commit_sha"):
+            prov_parts.append(f"Commit: {str(prov['commit_sha'])[:16]}")
+        if prov.get("scan_timestamp"):
+            prov_parts.append(f"Scan time: {prov['scan_timestamp']}")
+        if prov.get("enabled_scanners"):
+            prov_parts.append("Scanners: " + ", ".join(str(s) for s in prov["enabled_scanners"]))
+        if prov.get("tool_versions"):
+            prov_parts.append(
+                "Tools: " + ", ".join(f"{k}={v}" for k, v in prov["tool_versions"].items())
+            )
+        if prov.get("skipped_items"):
+            prov_parts.append(f"Skipped: {json.dumps(prov['skipped_items'])}")
+        if prov.get("limitations"):
+            prov_parts.append(
+                "Limitations: " + "; ".join(str(x) for x in prov["limitations"][:5])
+            )
+        if prov_parts:
+            pdf.multi_cell(
+                pdf.epw, 4.5, _pdf_text(" | ".join(prov_parts), 900), wrapmode=WrapMode.CHAR
+            )
     pdf.ln(3)
     for index, row in enumerate(rows[:MAX_PDF_FINDINGS], start=1):
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "B", 9)
         pdf.multi_cell(
-            0,
+            pdf.epw,
             5,
             _pdf_text(f"{index}. [{row['severity'].upper()}] {row['title']}", 300),
+            wrapmode=WrapMode.CHAR,
         )
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "", 8)
         location = str(row.get("path") or row.get("manifest_path") or "")
         if row.get("start_line"):
@@ -308,15 +381,22 @@ def render_pdf(
             + (f" | {location}" if location else "")
         )
         pdf.set_text_color(90, 90, 90)
-        pdf.multi_cell(0, 4.5, _pdf_text(details, 300))
+        pdf.multi_cell(pdf.epw, 4.5, _pdf_text(details, 300), wrapmode=WrapMode.CHAR)
         pdf.set_text_color(30, 30, 30)
         if row.get("remediation"):
-            pdf.multi_cell(0, 4.5, _pdf_text(f"Remediation: {row['remediation']}", 500))
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(
+                pdf.epw,
+                4.5,
+                _pdf_text(f"Remediation: {row['remediation']}", 500),
+                wrapmode=WrapMode.CHAR,
+            )
         pdf.ln(2)
     if len(rows) > MAX_PDF_FINDINGS:
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "I", 8)
         pdf.multi_cell(
-            0,
+            pdf.epw,
             5,
             f"Report truncated: {len(rows) - MAX_PDF_FINDINGS} additional findings are "
             "available in CSV or SARIF format.",

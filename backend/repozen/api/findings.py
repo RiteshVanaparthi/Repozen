@@ -558,6 +558,44 @@ def create_suppression(
     }
 
 
+@router.get("/findings/{finding_id}/history")
+def get_finding_history(
+    finding_id: str,
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    finding, _repository = _require_finding(db, context.user, finding_id)
+    history = db.scalars(
+        select(FindingStateHistory)
+        .where(FindingStateHistory.finding_id == finding.id)
+        .order_by(FindingStateHistory.created_at.desc())
+        .limit(100)
+    ).all()
+    occurrences = db.scalars(
+        select(FindingOccurrence)
+        .where(FindingOccurrence.finding_id == finding.id)
+        .order_by(FindingOccurrence.created_at.desc())
+        .limit(50)
+    ).all()
+    return {
+        "finding_id": finding.id,
+        "current_status": finding.status,
+        "history": [state_history_dict(entry) for entry in history],
+        "occurrences": [
+            {
+                "id": occ.id,
+                "scan_id": occ.scan_id,
+                "commit_sha": occ.commit_sha,
+                "path": occ.path,
+                "start_line": occ.start_line,
+                "end_line": occ.end_line,
+                "created_at": iso(occ.created_at),
+            }
+            for occ in occurrences
+        ],
+    }
+
+
 @router.delete("/findings/{finding_id}/suppressions/{suppression_id}")
 def revoke_suppression(
     finding_id: str,
