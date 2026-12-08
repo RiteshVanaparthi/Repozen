@@ -23,6 +23,10 @@ htmlcov/
 node_modules/
 frontend/dist/
 frontend/.vite/
+apps/web/dist/
+apps/web/.vite/
+dist/
+.vite/
 playwright-report/
 test-results/
 *.tsbuildinfo

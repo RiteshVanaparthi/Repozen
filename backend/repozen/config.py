@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -110,6 +111,7 @@ class Settings(BaseSettings):
     # Dev-only helpers
     expose_auth_tokens: bool | None = None  # reset/invite tokens in API responses
     seed_demo: bool = False
+    demo_password: str = "RepozenDemo!2024"  # noqa: S105 - dev demo account only
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
@@ -172,6 +174,8 @@ class Settings(BaseSettings):
                 problems.append("PostgreSQL is required in production")
             if self.job_queue != "rq":
                 problems.append("REPOZEN_JOB_QUEUE=rq is required in production")
+            if self.seed_demo:
+                problems.append("REPOZEN_SEED_DEMO must not be enabled in production")
             if problems:
                 raise ValueError("Invalid production configuration: " + "; ".join(problems))
         if self.job_queue == "rq" and not self.redis_url:
@@ -201,4 +205,4 @@ def generate_dev_secret() -> str:
 
 
 def running_tests() -> bool:
-    return os.getenv("REPOZEN_ENVIRONMENT") == "test" or "pytest" in os.sys.modules
+    return os.getenv("REPOZEN_ENVIRONMENT") == "test" or "pytest" in sys.modules

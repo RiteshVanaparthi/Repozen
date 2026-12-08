@@ -142,7 +142,7 @@ def redact_text(text: str, *, max_length: int = 200_000) -> str:
         elif name == "bearer":
             result = pattern.sub("Bearer ********", result)
         else:
-            result = pattern.sub(mask_secret, result)
+            result = pattern.sub(lambda m: mask_secret(m.group(0)), result)
     return result
 
 

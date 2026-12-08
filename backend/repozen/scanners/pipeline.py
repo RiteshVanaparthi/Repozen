@@ -377,20 +377,21 @@ def run_scan(db: Session, scan_id: str, ctx: JobContext | None = None) -> dict:
                 raise
             except Exception as exc:
                 db.rollback()
-                run = db.get(ScannerRun, run.id)
+                failed_run = db.get(ScannerRun, run.id)
                 message = safe_exception_message(exc)
-                if run:
-                    run.status = ScannerStatus.FAILED.value
-                    run.error = message[:2000]
-                    run.finished_at = utcnow()
+                if failed_run:
+                    failed_run.status = ScannerStatus.FAILED.value
+                    failed_run.error = message[:2000]
+                    failed_run.finished_at = utcnow()
                 failed += 1
                 stats["scanners"][name] = {"status": "failed", "error": message[:300]}
                 logger.exception("scanner %s failed for scan %s", name, scan.id)
                 db.commit()
 
         ctx.update(88, "Reconciling finding lifecycle")
+        fixed_count = 0
         if completed_categories:
-            mark_unseen_fixed(
+            fixed_count = mark_unseen_fixed(
                 db,
                 scan=scan,
                 repository=repository,
@@ -403,9 +404,10 @@ def run_scan(db: Session, scan_id: str, ctx: JobContext | None = None) -> dict:
         total_new = new_count
         stats["new_findings"] = new_count
         stats["by_severity"] = by_severity
-        stats["fixed_findings"] = 0
-        scan = db.get(Scan, scan.id)
-        assert scan is not None
+        stats["fixed_findings"] = fixed_count
+        reloaded_scan = db.get(Scan, scan.id)
+        assert reloaded_scan is not None
+        scan = reloaded_scan
         scan.stats = stats
         scan_failed = failed and failed >= len(selected)
         scan.status = (
@@ -428,18 +430,19 @@ def run_scan(db: Session, scan_id: str, ctx: JobContext | None = None) -> dict:
         }
     except JobCancelled:
         db.rollback()
-        scan = db.get(Scan, scan.id)
-        if scan:
-            scan.status = ScanStatus.CANCELLED.value
-            scan.finished_at = utcnow()
-            scan.error = "Scan cancelled"
-        for run in db.scalars(
-            select(ScannerRun).where(
-                ScannerRun.scan_id == scan.id if scan else "", ScannerRun.finished_at.is_(None)
-            )
-        ).all():
-            run.status = ScannerStatus.SKIPPED.value
-            run.finished_at = utcnow()
+        cancelled_scan = db.get(Scan, scan_id)
+        if cancelled_scan:
+            cancelled_scan.status = ScanStatus.CANCELLED.value
+            cancelled_scan.finished_at = utcnow()
+            cancelled_scan.error = "Scan cancelled"
+            for run in db.scalars(
+                select(ScannerRun).where(
+                    ScannerRun.scan_id == cancelled_scan.id,
+                    ScannerRun.finished_at.is_(None),
+                )
+            ).all():
+                run.status = ScannerStatus.SKIPPED.value
+                run.finished_at = utcnow()
         db.commit()
         raise
     except Exception as exc:

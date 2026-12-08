@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,7 +25,7 @@ router = APIRouter(tags=["scans"])
 DEFAULT_SCANNERS = ["dependency", "secret", "sast"]
 
 
-def _selected_scanners(workspace_settings: dict, requested: list[str] | None) -> list[str]:
+def _selected_scanners(workspace_settings: dict, requested: Sequence[str] | None) -> list[str]:
     configured = (workspace_settings or {}).get("scanners")
     workspace_disabled: set[str] = set()
     if isinstance(configured, dict):

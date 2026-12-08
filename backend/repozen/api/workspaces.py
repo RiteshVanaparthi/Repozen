@@ -262,7 +262,8 @@ def update_member(
         db, workspace_id
     ) <= 1:
         raise bad_request("A workspace must have at least one owner")
-    member.role = payload.role.value
+    role_value = payload.role.value if isinstance(payload.role, Role) else str(payload.role)
+    member.role = role_value
     record_audit(
         db,
         workspace_id=workspace_id,
@@ -270,7 +271,7 @@ def update_member(
         action="member.role_changed",
         target_type="member",
         target_id=member.id,
-        metadata={"user_id": member.user_id, "role": payload.role.value},
+        metadata={"user_id": member.user_id, "role": role_value},
         ip_address=client_ip(request),
     )
     db.commit()

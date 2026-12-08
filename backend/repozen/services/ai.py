@@ -512,8 +512,9 @@ def explain_finding(
     if finding.manifest_path:
         context_parts.append(f"Manifest: {finding.manifest_path}")
     extra = redact_text("\n".join(context_parts), max_length=4000)
+    finding_path = str(evidence.get("path") or finding.manifest_path or "")
     citations = retrieve_citations(
-        db, repository, f"{finding.title} {finding.path or ''} {finding.rule_id}"
+        db, repository, f"{finding.title} {finding_path} {finding.rule_id}"
     )
     if evidence.get("path") and not citations:
         snapshot = latest_snapshot(db, repository.id)

@@ -588,9 +588,7 @@ def list_symbols(
         )
     if kind:
         stmt = stmt.where(CodeSymbol.kind == kind)
-    total = db.scalar(
-        select(func.count()).select_from(CodeSymbol).where(CodeSymbol.snapshot_id == snapshot.id)
-    ) or 0
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     symbols = db.scalars(
         stmt.order_by(CodeSymbol.name.asc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
@@ -714,9 +712,7 @@ def list_dependencies(
         stmt = stmt.where(Dependency.ecosystem == ecosystem)
     if direct is not None:
         stmt = stmt.where(Dependency.direct.is_(direct))
-    total = db.scalar(
-        select(func.count()).select_from(Dependency).where(Dependency.snapshot_id == snapshot.id)
-    ) or 0
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     deps = db.scalars(
         stmt.order_by(Dependency.name.asc()).offset((page - 1) * page_size).limit(page_size)
     ).all()

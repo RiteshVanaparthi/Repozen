@@ -82,7 +82,7 @@ def repository_detail(db: Session, repo: Repository) -> dict[str, Any]:
             if job
             else None,
             "open_findings": active_findings or 0,
-            "findings_by_severity": dict(severity_rows),
+            "findings_by_severity": {str(sev): count for sev, count in severity_rows},
         }
     )
     return data

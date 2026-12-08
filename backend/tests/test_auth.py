@@ -1,6 +1,5 @@
-from fastapi.testclient import TestClient
-
 from conftest import csrf_headers, register
+from fastapi.testclient import TestClient
 
 
 def test_health(client: TestClient) -> None:

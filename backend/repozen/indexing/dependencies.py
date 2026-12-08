@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from defusedxml import ElementTree as ET
+from defusedxml import ElementTree as ET  # type: ignore[import-untyped]
 
 from repozen.indexing.languages import detect_manifest_kind
 
@@ -411,17 +411,23 @@ class ManifestParser:
                 for name, spec in dependencies.items():
                     if name.lower() == "python":
                         continue
-                    version: str | None = None
+                    dep_version: str | None = None
                     requirement = str(spec)
                     if isinstance(spec, str):
-                        version = exact_python_version(spec)
+                        dep_version = exact_python_version(spec)
                     elif isinstance(spec, dict):
                         raw_version = spec.get("version")
                         if isinstance(raw_version, str):
-                            version = exact_python_version(raw_version)
+                            dep_version = exact_python_version(raw_version)
                             requirement = raw_version
                     self._add(
-                        "PyPI", normalize_pypi(name), version, requirement, True, "runtime", path
+                        "PyPI",
+                        normalize_pypi(name),
+                        dep_version,
+                        requirement,
+                        True,
+                        "runtime",
+                        path,
                     )
             groups = poetry.get("group", {})
             if isinstance(groups, dict):

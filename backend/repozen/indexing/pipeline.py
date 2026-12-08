@@ -382,19 +382,20 @@ def _architecture(
         manifests=parsed.manifests,
     )
     entry_points = find_entry_points(stats.file_paths)
+    language_rows: list[dict[str, int | float | str]] = [
+        {
+            "language": language,
+            "files": count,
+            "bytes": stats.language_bytes.get(language, 0),
+            "percent": round(
+                (stats.language_bytes.get(language, 0) / max(stats.indexed_bytes, 1)) * 100, 1
+            ),
+        }
+        for language, count in stats.languages.items()
+    ]
     languages = sorted(
-        (
-            {
-                "language": language,
-                "files": count,
-                "bytes": stats.language_bytes.get(language, 0),
-                "percent": round(
-                    (stats.language_bytes.get(language, 0) / max(stats.indexed_bytes, 1)) * 100, 1
-                ),
-            }
-            for language, count in stats.languages.items()
-        ),
-        key=lambda item: item["bytes"],
+        language_rows,
+        key=lambda item: float(item["bytes"]),
         reverse=True,
     )
     return {

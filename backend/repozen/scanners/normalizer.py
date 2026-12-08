@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,8 +25,8 @@ class IngestStats:
     new: int = 0
     reopened: int = 0
     seen: int = 0
-    by_severity: dict[str, int] | None = None
-    finding_ids: list[str] | None = None
+    by_severity: dict[str, int] = field(default_factory=dict)
+    finding_ids: list[str] = field(default_factory=list)
 
 
 def _history(
@@ -56,7 +56,7 @@ def ingest_findings(
     run: ScannerRun,
     findings: list[RawFinding],
 ) -> IngestStats:
-    stats = IngestStats(by_severity={}, finding_ids=[])
+    stats = IngestStats()
     batch_seen: set[str] = set()
     for raw in findings[:5000]:
         fingerprint = raw.fingerprint()

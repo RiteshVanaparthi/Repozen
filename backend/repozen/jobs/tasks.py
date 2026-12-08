@@ -91,21 +91,21 @@ def execute_job(job_id: str) -> None:
             logger.info("job %s succeeded", job_id)
         except JobCancelled:
             db.rollback()
-            job = db.get(Job, job.id)
-            if job:
-                job.status = "cancelled"
-                job.message = "Cancelled"
-                job.finished_at = utcnow()
+            cancelled_job = db.get(Job, job_id)
+            if cancelled_job:
+                cancelled_job.status = "cancelled"
+                cancelled_job.message = "Cancelled"
+                cancelled_job.finished_at = utcnow()
                 db.commit()
             logger.info("job %s cancelled", job_id)
         except Exception as exc:
             db.rollback()
-            job = db.get(Job, job.id)
+            failed_job = db.get(Job, job_id)
             message = job_error_message(exc)
-            if job:
-                job.status = "failed"
-                job.error = message[:2000]
-                job.message = "Failed"
-                job.finished_at = utcnow()
+            if failed_job:
+                failed_job.status = "failed"
+                failed_job.error = message[:2000]
+                failed_job.message = "Failed"
+                failed_job.finished_at = utcnow()
                 db.commit()
             logger.exception("job %s failed", job_id)

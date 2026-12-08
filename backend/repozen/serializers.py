@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -109,8 +110,8 @@ def repository_dict(repo: Repository, *, latest_scan: Scan | None = None) -> dic
     return data
 
 
-def scan_dict(scan: Scan, runs: list[ScannerRun] | None = None) -> dict[str, Any]:
-    data = {
+def scan_dict(scan: Scan, runs: Sequence[ScannerRun] | None = None) -> dict[str, Any]:
+    data: dict[str, Any] = {
         "id": scan.id,
         "workspace_id": scan.workspace_id,
         "repository_id": scan.repository_id,
@@ -180,8 +181,8 @@ def finding_detail(
     *,
     repository_name: str = "",
     assignee: Any | None = None,
-    history: list[FindingStateHistory] | None = None,
-    comments: list[FindingComment] | None = None,
+    history: list[dict[str, Any]] | None = None,
+    comments: list[dict[str, Any]] | None = None,
     occurrences: list[dict[str, Any]] | None = None,
     suppressions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:

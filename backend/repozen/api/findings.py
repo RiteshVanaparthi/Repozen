@@ -100,7 +100,7 @@ def _finding_filters(
                 Finding.title.ilike(term, escape="\\"),
                 Finding.rule_id.ilike(term, escape="\\"),
                 Finding.package_name.ilike(term, escape="\\"),
-                Finding.path.ilike(term, escape="\\"),
+                Finding.manifest_path.ilike(term, escape="\\"),
             )
         )
     return stmt

@@ -5,10 +5,10 @@ from __future__ import annotations
 import io
 import zipfile
 
+from conftest import csrf_headers, register, workspace_id
 from fastapi.testclient import TestClient
 
 from repozen.jobs.queue import wait_for_job
-from tests.conftest import csrf_headers, register, workspace_id
 
 API = "/api/v1"
 

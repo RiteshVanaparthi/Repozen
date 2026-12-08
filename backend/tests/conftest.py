@@ -26,9 +26,9 @@ os.environ["REPOZEN_EXPOSE_AUTH_TOKENS"] = "true"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from repozen.db import Base, get_engine, init_engine  # noqa: E402
-from repozen.main import create_app  # noqa: E402
 from repozen import models  # noqa: E402,F401
+from repozen.db import Base, init_engine  # noqa: E402
+from repozen.main import create_app  # noqa: E402
 
 
 @pytest.fixture()
@@ -50,7 +50,7 @@ def csrf_headers(client: TestClient) -> dict[str, str]:
 def register(
     client: TestClient,
     email: str = "dev@example.com",
-    password: str = "CorrectHorseBattery9",
+    password: str = "CorrectHorseBattery9",  # noqa: S107 - test fixture only
     name: str = "Dev User",
 ) -> dict:
     response = client.post(

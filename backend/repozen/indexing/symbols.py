@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePosixPath
+from typing import Any
 
 from repozen.logging_setup import get_logger
 
 logger = get_logger("repozen.symbols")
 
+_get_parser: Callable[[Any], Any] | None
 try:  # optional dependency at runtime; the pack ships wheels for common platforms
     from tree_sitter_language_pack import get_parser as _get_parser
 except Exception:
