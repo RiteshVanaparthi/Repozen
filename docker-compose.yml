@@ -1,0 +1,119 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-repozen}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-repozen_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-repozen}
+    volumes:
+      - repozen_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-repozen} -d ${POSTGRES_DB:-repozen}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - repozen_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      REPOZEN_ENVIRONMENT: ${REPOZEN_ENVIRONMENT:-development}
+      REPOZEN_SECRET_KEY: ${REPOZEN_SECRET_KEY:-dev-only-insecure-secret-change-me}
+      REPOZEN_ENCRYPTION_KEY: ${REPOZEN_ENCRYPTION_KEY:-}
+      REPOZEN_SECURE_COOKIES: ${REPOZEN_SECURE_COOKIES:-false}
+      REPOZEN_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repozen}:${POSTGRES_PASSWORD:-repozen_dev_password}@postgres:5432/${POSTGRES_DB:-repozen}
+      REPOZEN_AUTO_CREATE_SCHEMA: "false"
+      REPOZEN_REDIS_URL: redis://redis:6379/0
+      REPOZEN_JOB_QUEUE: rq
+      REPOZEN_DATA_DIR: /app/data
+      REPOZEN_PUBLIC_WEB_URL: ${REPOZEN_PUBLIC_WEB_URL:-http://localhost:8080}
+      REPOZEN_ALLOWED_ORIGINS: ${REPOZEN_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      REPOZEN_OLLAMA_BASE_URL: ${REPOZEN_OLLAMA_BASE_URL:-http://ollama:11434}
+      REPOZEN_SEED_DEMO: ${REPOZEN_SEED_DEMO:-false}
+    volumes:
+      - repozen_data:/app/data
+    ports:
+      - "8000:8000"
+    security_opt:
+      - no-new-privileges:true
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      REPOZEN_ENVIRONMENT: ${REPOZEN_ENVIRONMENT:-development}
+      REPOZEN_SECRET_KEY: ${REPOZEN_SECRET_KEY:-dev-only-insecure-secret-change-me}
+      REPOZEN_ENCRYPTION_KEY: ${REPOZEN_ENCRYPTION_KEY:-}
+      REPOZEN_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repozen}:${POSTGRES_PASSWORD:-repozen_dev_password}@postgres:5432/${POSTGRES_DB:-repozen}
+      REPOZEN_AUTO_CREATE_SCHEMA: "false"
+      REPOZEN_REDIS_URL: redis://redis:6379/0
+      REPOZEN_JOB_QUEUE: rq
+      REPOZEN_DATA_DIR: /app/data
+      REPOZEN_OLLAMA_BASE_URL: ${REPOZEN_OLLAMA_BASE_URL:-http://ollama:11434}
+    volumes:
+      - repozen_data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+          pids: 256
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    security_opt:
+      - no-new-privileges:true
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    restart: unless-stopped
+    volumes:
+      - repozen_ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+
+volumes:
+  repozen_pgdata:
+  repozen_redis:
+  repozen_data:
+  repozen_ollama:

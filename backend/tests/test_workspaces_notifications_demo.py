@@ -1,0 +1,164 @@
+"""Workspace management, notifications, audit logs, GitHub integration API, and demo seeding."""
+
+from __future__ import annotations
+
+from conftest import csrf_headers, register, workspace_id
+from fastapi.testclient import TestClient
+
+from repozen.demo import seed_demo_workspace
+from repozen.jobs.queue import wait_for_job
+from repozen.models import Job
+from repozen.services.notifications import notify_workspace
+
+API = "/api/v1"
+
+
+def test_workspace_crud_settings_audit_and_notifications(client: TestClient) -> None:
+    reg = register(client, email="wsowner@example.com", name="WS Owner")
+    ws = workspace_id(reg)
+    hdrs = csrf_headers(client)
+
+    # List & update workspace + settings
+    listed = client.get(f"{API}/workspaces").json()["items"]
+    assert any(item["id"] == ws for item in listed)
+
+    updated = client.patch(
+        f"{API}/workspaces/{ws}",
+        json={"name": "Renamed Workspace", "description": "Updated desc"},
+        headers=hdrs,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "Renamed Workspace"
+
+    settings = client.patch(
+        f"{API}/workspaces/{ws}/settings",
+        json={
+            "scanners": {"dependency": True, "secret": True, "sast": True},
+            "notify_severity": "medium",
+            "retention_days": 90,
+            "allow_external_ai": True,
+        },
+        headers=hdrs,
+    )
+    assert settings.status_code == 200
+    assert settings.json()["settings"]["allow_external_ai"] is True
+
+    # Audit log captures workspace updates
+    audit = client.get(f"{API}/workspaces/{ws}/audit-logs")
+    assert audit.status_code == 200
+    assert any(entry["action"] == "workspace.settings_updated" for entry in audit.json()["items"])
+
+    # Create a workspace notification and exercise notifications API
+    from repozen.db import session_scope
+
+    with session_scope() as db:
+        created = notify_workspace(
+            db,
+            workspace_id=ws,
+            notification_type="new_findings",
+            title="High finding detected",
+            body="Review finding details",
+            level="high",
+            dedupe_key="notif-test-1",
+        )
+        db.commit()
+        assert created == 1
+
+    notifs = client.get(f"{API}/notifications").json()
+    assert notifs["unread"] == 1
+    nid = notifs["items"][0]["id"]
+
+    assert client.post(f"{API}/notifications/{nid}/read", headers=hdrs).status_code == 200
+    assert client.get(f"{API}/notifications?unread_only=true").json()["unread"] == 0
+    assert client.put(
+        f"{API}/notifications/settings",
+        json={"notify_severity": "critical", "email_enabled": False},
+        headers=hdrs,
+    ).status_code == 200
+    assert client.get(f"{API}/notifications/settings").json()["notify_severity"] == "critical"
+    assert client.delete(f"{API}/notifications/{nid}", headers=hdrs).status_code == 200
+
+    # Delete newly created workspace with confirmation slug
+    created_ws = client.post(
+        f"{API}/workspaces",
+        json={"name": "Temp WS"},
+        headers=hdrs,
+    ).json()
+    assert (
+        client.delete(
+            f"{API}/workspaces/{created_ws['id']}",
+            params={"confirm": created_ws["slug"]},
+            headers=hdrs,
+        ).status_code
+        == 200
+    )
+
+
+def test_github_integration_connect_update_disconnect(
+    client: TestClient, monkeypatch
+) -> None:
+    reg = register(client, email="ghadmin@example.com", name="GH Admin")
+    ws = workspace_id(reg)
+    hdrs = csrf_headers(client)
+
+    monkeypatch.setattr(
+        "repozen.api.integrations.get_authenticated_user",
+        lambda _tok: {"login": "octo-bot", "name": "Octo", "scopes": ["repo"]},
+    )
+    monkeypatch.setattr(
+        "repozen.api.integrations.list_repositories",
+        lambda _tok, limit=200: [
+            {
+                "id": "101",
+                "full_name": "octo/app",
+                "private": True,
+                "default_branch": "main",
+                "description": "Demo",
+                "html_url": "https://github.com/octo/app",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "language": "Python",
+            }
+        ],
+    )
+
+    conn = client.post(
+        f"{API}/workspaces/{ws}/integrations/github",
+        json={
+            "token": "ghp_dummy_integration_token_1234567890",
+            "auto_scan": True,
+            "post_pr_summary": False,
+        },
+        headers=hdrs,
+    )
+    assert conn.status_code == 200, conn.text
+    assert conn.json()["connected"] is True
+    assert conn.json()["webhook_secret"]
+
+    repos = client.get(f"{API}/workspaces/{ws}/integrations/github/repositories")
+    assert repos.status_code == 200
+    assert repos.json()["items"][0]["full_name"] == "octo/app"
+
+    upd = client.patch(
+        f"{API}/workspaces/{ws}/integrations/github",
+        json={"post_pr_summary": True},
+        headers=hdrs,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["post_pr_summary"] is True
+
+    disc = client.delete(f"{API}/workspaces/{ws}/integrations/github", headers=hdrs)
+    assert disc.status_code == 200
+
+
+def test_demo_seeding_creates_indexed_demo_workspace(client: TestClient) -> None:
+    seed_demo_workspace()
+    from sqlalchemy import select
+
+    from repozen.db import session_scope
+
+    with session_scope() as db:
+        job = db.scalar(select(Job).order_by(Job.created_at.desc()).limit(1))
+        assert job is not None
+        job_id = job.id
+    done = wait_for_job(job_id, timeout=30)
+    assert done and done.status == "succeeded"

@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Active development toward production readiness
+**Status:** Production-ready baseline complete across all phases
 
 ## Phase Summary
 
@@ -11,31 +11,35 @@
 | **Phase 2 & 3** | Auth/RBAC hardening, `/jobs` & `/metrics` endpoints, cross-workspace isolation tests, malicious archive & SSRF tests | **Completed** | `1c4d298` — 32 tests passing; fixed `require_repository` 403/404 |
 | **Phase 4 & 5** | Incremental indexing foundation, `DependencyEdge` population, parser/OSV/scanner adapter & redaction tests | **Completed** | `8e08250` — 40 tests passing; fixed v2/v3 lockfile BFS chains & warnings |
 | **Phase 6, 7 & 8** | `/findings/{id}/history`, scan comparison, trends, report provenance, AI `/propose-fix` + `/summarise-scan` + preview + uncertainty guard, GitHub PR webhooks & opt-in summaries | **Completed** | `466d267` — 43 tests passing; fixed `fpdf2` `multi_cell` `x`-margin bug |
-| **Phase 9** | Complete React + TypeScript + Vite + Tailwind + TanStack Query frontend (`apps/web/`) + Vitest component tests | **Completed** | All 14 screen areas + Vitest + Vite production build |
-| **Phase 10** | Production Dockerfiles, `docker-compose.yml`, backup/restore scripts, GitHub Actions CI, Playwright E2E tests, final docs & verification | **Next** | Starting implementation |
+| **Phase 9** | Complete React + TypeScript + Vite + Tailwind + TanStack Query frontend (`apps/web/`) + Vitest component tests | **Completed** | `363903f` — 4 Vitest tests + Vite production build passing |
+| **Phase 10** | Production Dockerfiles, `docker-compose.yml`, backup/restore scripts, GitHub Actions CI, Playwright & backend E2E tests, deployment/user/API docs | **Completed** | 47 backend tests (72.37% coverage), 4 frontend tests, `docker compose config` valid |
 
 ## Completed Work
 - **Phase 0 & 1:** Fixed all `ruff`, `mypy`, and runtime bugs (`Finding.path` crash in `api/findings.py` and `services/ai.py`, unfiltered `total` in `api/repositories.py`, hardcoded `fixed_findings=0` in `scanners/pipeline.py`). Generated `backend/alembic/versions/30f776f4c5e7_initial_schema.py` + `test_migrations.py`. Created core docs & ADRs.
 - **Phase 2 & 3:** Added `api/jobs.py` (`/jobs/{id}`, `/jobs/{id}/cancel`, `/workspaces/{id}/jobs`), `/metrics` endpoint, `ProfileUpdate` schema, workspace repository disk cleanup on deletion, fixed `require_repository` 403 vs 404 distinction, and added `test_rbac_isolation.py` + `test_ingestion_security.py`.
 - **Phase 4 & 5:** Added incremental indexing (`_check_incremental_hit` + `force=true` full-rescan fallback), `DependencyEdge` persistence and `/repositories/{id}/dependencies/graph` endpoint, fixed `package-lock.json` v2/v3 root BFS chain bug & unsupported lockfile warning filtering, and added `test_indexing_and_parsers.py` + `test_scanners_and_redaction.py`.
 - **Phase 6, 7 & 8:** Added `GET /findings/{id}/history`, `GET /repositories/{id}/scans/compare`, `GET /workspaces/{id}/trends`, full scan provenance & coverage limitations in JSON/SARIF/HTML/PDF exports (and fixed `fpdf2` `multi_cell` margin bug), AI `/ai/propose-fix` with unified diff validation & rollback guidance, `/ai/summarise-scan`, `preview_only` redacted outbound payload inspection, insufficient-evidence guard, GitHub `pull_request` webhook handling + opt-in PR summary comments, and `test_reports_ai_github.py`.
-- **Phase 9:** Built complete React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + Recharts frontend in `apps/web/` covering Auth (login/register/reset/accept-invite), Workspace switcher/creation, Dashboard (persisted KPIs, charts + accessible table toggle), Repositories & Onboarding (ZIP/GitHub/Local), Repository Detail (Overview, Code Explorer, Dependencies, Findings, Scans & Compare), Findings Inbox (filters & bulk triage), Finding Detail (evidence, masked secrets, priority breakdown, suppressions, comments, history, AI explain/propose-fix diff), AI Assistant (privacy banner, outbound preview, citations), Reports & Exports, and Settings (General/Scanners, Members/Invites, GitHub, AI Config, Audit Logs, Account/Sessions). Added Vitest + Testing Library tests.
+- **Phase 9:** Built complete React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + Recharts frontend in `apps/web/` covering all 14 required screens and states, plus Vitest + Testing Library component tests.
+- **Phase 10:** Built non-root production Dockerfiles (`infra/docker/api.Dockerfile`, `worker.Dockerfile` with `gitleaks` & `semgrep`, `web.Dockerfile`), `infra/nginx/nginx.conf`, `docker-compose.yml` (PostgreSQL 16, Redis 7, API, worker, web, optional `ollama` profile), `infra/scripts/backup.sh` & `restore.sh`, `tests/fixtures/sample-repo/`, `backend/tests/test_e2e_critical_journey.py`, `backend/tests/test_workspaces_notifications_demo.py`, `apps/web/e2e/critical-journey.spec.ts`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, `docs/USER_GUIDE.md`, `docs/TROUBLESHOOTING.md`, `docs/API.md`, and `README.md`.
 
 ## Pending Tasks
-- Phase 10: Dockerfiles, `docker-compose.yml`, backup/restore scripts, GitHub Actions CI, Playwright E2E suite, deployment/user/API/troubleshooting docs, and final README.
+- None for Release 1 / 1.5 scope. Optional future enhancements (Release 2+) are documented in the blueprint roadmap.
 
 ## Known Issues & Limitations
-- External scanner binaries (`gitleaks`, `semgrep`) are optional; when absent, Repozen transparently falls back to built-in rulesets and records a `degraded` warning.
+- External scanner binaries (`gitleaks`, `semgrep`) are optional in bare-metal local dev; when absent outside `worker.Dockerfile`, Repozen transparently falls back to built-in rulesets and records a `degraded` warning.
 - Lockfile support covers `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`; `yarn.lock`, `pnpm-lock.yaml`, and `poetry.lock` emit explicit coverage warnings.
+- Email delivery (SMTP/provider) is not configured out of the box; non-production environments return invitation/reset URLs cleanly for testing.
 
 ## Test Results
-- Phase 9: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (4 Vitest component tests passed), `npm run build` (production bundle built cleanly).
-- Phase 6, 7 & 8: `ruff check backend` (0 errors), `mypy backend/repozen` (0 errors across 58 files), `pytest backend/tests` (43 passed).
-- Phase 4 & 5: `ruff check backend` (0 errors), `mypy backend/repozen` (0 errors across 58 files), `pytest backend/tests` (40 passed).
-- Phase 2 & 3: `ruff check backend` (0 errors), `mypy backend/repozen` (0 errors across 58 files), `pytest backend/tests` (32 passed).
-- Phase 0 & 1: `ruff check backend` (0 errors), `mypy backend/repozen` (0 errors across 57 files), `pytest backend/tests` (8 passed).
+- **Phase 10 (Final Verification):**
+  - `ruff check backend`: 0 errors
+  - `mypy backend/repozen`: 0 errors across 58 source files
+  - `pytest tests --cov=repozen --cov-fail-under=70`: **47 passed**, **72.37% coverage**
+  - `apps/web`: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (**4 passed**), `npm run build` (clean Vite bundle)
+  - `docker compose config -q`: valid
 
 ## GitHub Commits
+- `363903f` — `feat(web): build complete React + TypeScript + Vite frontend and Vitest component suite`
 - `466d267` — `feat(findings,reports,ai,github): add scan compare, report provenance, AI diff/summary/preview, PR automation & tests`
 - `8e08250` — `feat(indexing,scanners): add incremental indexing, dependency graph edges, lockfile BFS fix & scanner/parser tests`
 - `1c4d298` — `feat(security): add jobs & metrics APIs, workspace disk cleanup, RBAC/isolation & archive/SSRF tests`

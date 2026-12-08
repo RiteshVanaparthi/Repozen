@@ -1,0 +1,8 @@
+{
+  "name": "repozen-sample-fixture",
+  "version": "1.0.0",
+  "dependencies": {
+    "express": "4.18.2",
+    "lodash": "4.17.20"
+  }
+}
