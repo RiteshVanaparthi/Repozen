@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Bot, Eye, Lock, Send } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type { AIConfig, AIResponse, Repository, Scan } from "../types/api";
 import { Button, Card, EmptyState, ErrorBanner, LoadingBlock } from "../components/ui";
 

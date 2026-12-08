@@ -8,6 +8,18 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.VITE_API_PROXY_TARGET || "http://localhost:8000";
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            "react-vendor": ["react", "react-dom", "react-router-dom"],
+            "query-vendor": ["@tanstack/react-query"],
+            "charts-vendor": ["recharts"],
+            "icons-vendor": ["lucide-react"],
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       proxy: {

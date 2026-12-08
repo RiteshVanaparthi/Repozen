@@ -108,8 +108,7 @@ def connect_github_integration(
     db.commit()
     data = integration_dict(integration)
     data["webhook_url"] = (
-        str(request.base_url).rstrip("/")
-        + f"{get_settings().api_prefix}/webhooks/github"
+        str(request.base_url).rstrip("/") + f"{get_settings().api_prefix}/webhooks/github"
     )
     if generated_secret:
         data["webhook_secret"] = generated_secret
@@ -150,8 +149,7 @@ def update_github_integration(
     db.commit()
     data = integration_dict(integration)
     data["webhook_url"] = (
-        str(request.base_url).rstrip("/")
-        + f"{get_settings().api_prefix}/webhooks/github"
+        str(request.base_url).rstrip("/") + f"{get_settings().api_prefix}/webhooks/github"
     )
     if generated_secret:
         data["webhook_secret"] = generated_secret
@@ -243,9 +241,7 @@ def _webhook_secrets(
 
 
 def _verify_any(secrets_found: list[str], body: bytes, signature: str | None) -> bool:
-    return any(
-        verify_webhook_signature(secret, body, signature) for secret in secrets_found
-    )
+    return any(verify_webhook_signature(secret, body, signature) for secret in secrets_found)
 
 
 @public_router.post("/webhooks/github", status_code=status.HTTP_202_ACCEPTED)
@@ -273,19 +269,28 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
     repository = None
     integration = None
     if repo_full_name:
-        repository = db.scalar(
-            select(Repository).where(Repository.full_name == repo_full_name).limit(1)
-        )
-        if repository:
-            integration = _github_integration(db, repository.workspace_id)
+        candidates = db.scalars(
+            select(Repository).where(Repository.full_name == repo_full_name)
+        ).all()
+        for candidate in candidates:
+            candidate_integration = _github_integration(db, candidate.workspace_id)
+            candidate_secrets = _webhook_secrets(db, candidate, candidate_integration)
+            if candidate_secrets and _verify_any(candidate_secrets, body, signature):
+                repository = candidate
+                integration = candidate_integration
+                break
+        if repository is None:
+            global_secret = get_settings().github_webhook_secret
+            if global_secret and verify_webhook_signature(global_secret, body, signature):
+                repository = candidates[0] if candidates else None
+                if repository:
+                    integration = _github_integration(db, repository.workspace_id)
 
     secrets_found = _webhook_secrets(db, repository, integration)
     if not secrets_found or not _verify_any(secrets_found, body, signature):
         raise ApiError(401, "invalid_signature", "Webhook signature verification failed")
 
-    existing = db.scalar(
-        select(WebhookEvent).where(WebhookEvent.delivery_id == delivery_id)
-    )
+    existing = db.scalar(select(WebhookEvent).where(WebhookEvent.delivery_id == delivery_id))
     if existing:
         return {"ok": True, "duplicate": True}
     record = WebhookEvent(

@@ -36,6 +36,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       REPOZEN_ENVIRONMENT: ${REPOZEN_ENVIRONMENT:-development}
       REPOZEN_SECRET_KEY: ${REPOZEN_SECRET_KEY:-dev-only-insecure-secret-change-me}
@@ -67,6 +69,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       REPOZEN_ENVIRONMENT: ${REPOZEN_ENVIRONMENT:-development}
       REPOZEN_SECRET_KEY: ${REPOZEN_SECRET_KEY:-dev-only-insecure-secret-change-me}
@@ -89,6 +93,22 @@ services:
           cpus: "2.0"
           memory: 2G
           pids: 256
+
+  migrate:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      REPOZEN_ENVIRONMENT: ${REPOZEN_ENVIRONMENT:-development}
+      REPOZEN_SECRET_KEY: ${REPOZEN_SECRET_KEY:-dev-only-insecure-secret-change-me}
+      REPOZEN_ENCRYPTION_KEY: ${REPOZEN_ENCRYPTION_KEY:-}
+      REPOZEN_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repozen}:${POSTGRES_PASSWORD:-repozen_dev_password}@postgres:5432/${POSTGRES_DB:-repozen}
+      REPOZEN_AUTO_CREATE_SCHEMA: "false"
+    command: ["alembic", "upgrade", "head"]
 
   web:
     build:

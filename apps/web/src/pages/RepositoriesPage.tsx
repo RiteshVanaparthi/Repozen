@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, GitBranch, HardDrive, Plus, Upload } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type { Repository } from "../types/api";
 import {
   Button,
@@ -12,9 +12,8 @@ import {
   ErrorBanner,
   LoadingBlock,
   Modal,
-  formatBytes,
-  formatDate,
 } from "../components/ui";
+import { formatBytes, formatDate } from "../lib/utils";
 
 export function RepositoriesPage() {
   const { activeWorkspace, canWrite } = useAuth();

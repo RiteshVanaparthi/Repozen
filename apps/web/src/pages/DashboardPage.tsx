@@ -14,7 +14,7 @@ import {
 } from "recharts";
 import { FolderGit2, ShieldAlert, Table2, Wrench } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type { FindingStats, Job, Repository, TrendPoint } from "../types/api";
 import {
   Button,
@@ -24,8 +24,8 @@ import {
   LoadingBlock,
   SeverityBadge,
   StatusBadge,
-  formatDate,
 } from "../components/ui";
+import { formatDate } from "../lib/utils";
 
 export function DashboardPage() {
   const { activeWorkspace } = useAuth();

@@ -1,24 +1,8 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, ApiRequestError, setCsrfToken } from "./api";
-import type { MeResponse, Role, User, WorkspaceBrief } from "../types/api";
-
-interface AuthState {
-  user: User | null;
-  workspaces: WorkspaceBrief[];
-  activeWorkspace: WorkspaceBrief | null;
-  setActiveWorkspaceId: (id: string) => void;
-  isLoading: boolean;
-  refreshAuth: () => Promise<void>;
-  logout: () => Promise<void>;
-  theme: "dark" | "light";
-  toggleTheme: () => void;
-  canWrite: boolean;
-  canManage: boolean;
-  isOwner: boolean;
-}
-
-const AuthContext = createContext<AuthState | null>(null);
+import type { MeResponse, Role } from "../types/api";
+import { AuthContext } from "./auth-context";
 
 const ROLE_WEIGHT: Record<Role, number> = {
   viewer: 1,
@@ -119,10 +103,3 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function useAuth(): AuthState {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth must be used inside AuthProvider");
-  }
-  return ctx;
-}

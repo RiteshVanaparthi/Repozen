@@ -16,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type {
   CodeImportItem,
   CodeSymbolItem,
@@ -38,9 +38,8 @@ import {
   PriorityBadge,
   SeverityBadge,
   StatusBadge,
-  formatBytes,
-  formatDate,
 } from "../components/ui";
+import { formatBytes, formatDate } from "../lib/utils";
 
 type TabKey = "overview" | "explorer" | "dependencies" | "findings" | "scans";
 

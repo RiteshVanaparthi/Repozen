@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Shield, Users } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type {
   AIConfig,
   AuditLogItem,
@@ -18,8 +18,8 @@ import {
   ErrorBanner,
   LoadingBlock,
   PermissionDeniedBanner,
-  formatDate,
 } from "../components/ui";
+import { formatDate } from "../lib/utils";
 
 type SettingsTab = "general" | "members" | "github" | "ai" | "audit" | "account";
 

@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type { AIResponse, FindingDetail, FindingStatus, User } from "../types/api";
 import {
   Button,
@@ -21,8 +21,8 @@ import {
   PriorityBadge,
   SeverityBadge,
   StatusBadge,
-  formatDate,
 } from "../components/ui";
+import { formatDate } from "../lib/utils";
 
 export function FindingDetailPage() {
   const { id = "" } = useParams();

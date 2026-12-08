@@ -18,6 +18,7 @@ from repozen.ingestion.archive import (
     extract_zip,
     safe_relative_path,
 )
+from repozen.integrations.github import GitHubError, validate_github_api_url
 from repozen.services.ai import validate_base_url
 
 API = "/api/v1"
@@ -52,7 +53,7 @@ def test_extract_zip_rejects_traversal_and_symlinks(tmp_path: Path) -> None:
     with zipfile.ZipFile(symlink_zip, "w") as zf:
         info = zipfile.ZipInfo("link.txt")
         info.create_system = 3  # Unix
-        info.external_attr = (0o120777 << 16)
+        info.external_attr = 0o120777 << 16
         zf.writestr(info, "/etc/passwd")
     with pytest.raises(ArchiveSecurityError, match="symlink"):
         extract_zip(symlink_zip, tmp_path / "out2")
@@ -129,3 +130,17 @@ def test_local_path_ingestion_disabled_by_default(client: TestClient, tmp_path: 
 def test_ssrf_blocks_disallowed_external_ai_urls(url: str) -> None:
     with pytest.raises(ApiError):
         validate_base_url(url, external=True)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8080",
+        "https://localhost/api",
+        "https://169.254.169.254/api",
+        "https://10.0.0.5/api",
+    ],
+)
+def test_github_api_url_blocks_private_targets(url: str) -> None:
+    with pytest.raises(GitHubError):
+        validate_github_api_url(url)

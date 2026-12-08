@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, FileBarChart2, Info } from "lucide-react";
 import { apiDownload, apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type { Repository } from "../types/api";
 import { Button, Card, ErrorBanner } from "../components/ui";
 

@@ -6,7 +6,9 @@ with credentials. No repository code, hooks or submodules are executed.
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 import tempfile
 import urllib.parse
 from pathlib import Path
@@ -65,12 +67,67 @@ def _headers(token: str | None) -> dict[str, str]:
 
 
 def _client(timeout: float = 30, follow_redirects: bool = False) -> httpx.Client:
+    validate_github_api_url(get_settings().github_api_url)
     return httpx.Client(
         base_url=get_settings().github_api_url.rstrip("/"),
         timeout=httpx.Timeout(timeout, connect=10),
         follow_redirects=follow_redirects,
         headers=_headers(None),
     )
+
+
+def validate_github_api_url(url: str) -> str:
+    """Reject GitHub API base URLs that could pivot to private or local services."""
+    settings = get_settings()
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"https", "http"}:
+        raise GitHubError("GitHub API URL must use http or https", 400)
+    if parsed.username or parsed.password:
+        raise GitHubError("GitHub API URL must not contain credentials", 400)
+    if not parsed.hostname:
+        raise GitHubError("GitHub API URL must include a hostname", 400)
+    if parsed.hostname in ALLOWED_API_HOSTS:
+        if parsed.scheme != "https":
+            raise GitHubError("GitHub API URL must use HTTPS", 400)
+        return url.rstrip("/")
+    try:
+        hostname_ip = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        hostname_ip = None
+    if hostname_ip is not None and (
+        hostname_ip.is_private
+        or hostname_ip.is_loopback
+        or hostname_ip.is_link_local
+        or hostname_ip.is_multicast
+        or hostname_ip.is_reserved
+        or hostname_ip.is_unspecified
+    ):
+        raise GitHubError("GitHub API URL must not resolve to a private or local address", 400)
+    if settings.is_test and (parsed.hostname.lower() == "localhost" or parsed.scheme != "https"):
+        raise GitHubError("GitHub API URL must not use local or plain HTTP targets", 400)
+    if settings.is_production or parsed.scheme != "http":
+        try:
+            addresses = socket.getaddrinfo(
+                parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM
+            )
+        except OSError as exc:
+            raise GitHubError("Could not resolve GitHub API hostname", 502) from exc
+        for address in addresses:
+            ip = ipaddress.ip_address(address[4][0])
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_multicast
+                or ip.is_reserved
+                or ip.is_unspecified
+            ):
+                raise GitHubError(
+                    "GitHub API URL must not resolve to a private or local address", 400
+                )
+    elif parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise GitHubError("Local GitHub API URLs are only allowed for development", 400)
+    return url.rstrip("/")
 
 
 def _handle_error(response: httpx.Response) -> None:
@@ -103,9 +160,7 @@ def get_authenticated_user(token: str) -> dict[str, Any]:
         "login": data.get("login"),
         "name": data.get("name"),
         "scopes": [
-            s.strip()
-            for s in response.headers.get("X-OAuth-Scopes", "").split(",")
-            if s.strip()
+            s.strip() for s in response.headers.get("X-OAuth-Scopes", "").split(",") if s.strip()
         ],
     }
 
@@ -216,9 +271,12 @@ def fetch_repository_archive(
             prefix="repozen-gh-", suffix=".tar.gz", dir=settings.data_dir / "tmp", delete=False
         ) as handle:
             temp_path = Path(handle.name)
-            with _client(timeout=120, follow_redirects=True) as client, client.stream(
-                "GET", tarball_path, headers=_headers(token or configured_token())
-            ) as response:
+            with (
+                _client(timeout=120, follow_redirects=True) as client,
+                client.stream(
+                    "GET", tarball_path, headers=_headers(token or configured_token())
+                ) as response,
+            ):
                 if response.status_code >= 400:
                     _handle_error(response)
                 final_host = response.url.host or ""

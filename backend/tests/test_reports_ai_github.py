@@ -12,7 +12,7 @@ from conftest import csrf_headers, register, workspace_id
 from fastapi.testclient import TestClient
 
 from repozen.jobs.queue import wait_for_job
-from repozen.models import Integration, Repository
+from repozen.models import Integration, Repository, Workspace
 from repozen.security import encrypt_secret
 from repozen.storage import zip_path
 
@@ -52,9 +52,7 @@ def test_finding_search_history_compare_and_provenance_reports(client: TestClien
     scan1_id = s1["scan"]["id"]
 
     # Search findings by path query (?q=main.py)
-    search_res = client.get(
-        f"{API}/workspaces/{ws}/findings", params={"q": "main.py"}
-    )
+    search_res = client.get(f"{API}/workspaces/{ws}/findings", params={"q": "main.py"})
     assert search_res.status_code == 200
     assert search_res.json()["total"] == 1
     finding_id = search_res.json()["items"][0]["id"]
@@ -284,9 +282,7 @@ def test_ai_privacy_preview_insufficient_evidence_and_propose_fix(
     assert len(summary.json()["citations"]) >= 1
 
 
-def test_github_webhook_signature_replay_and_pr_automation(
-    client: TestClient, monkeypatch
-) -> None:
+def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, monkeypatch) -> None:
     data = register(client)
     ws = workspace_id(data)
     secret = "whsec_test_secret_12345"  # noqa: S105 - test webhook HMAC secret
@@ -375,6 +371,58 @@ def test_github_webhook_signature_replay_and_pr_automation(
     assert replay.status_code == 202
     assert replay.json()["duplicate"] is True
     assert len(queued_jobs) == 1
+
+    # The same repository name in another workspace must validate against
+    # that workspace's own webhook secret rather than routing ambiguously.
+    second_secret = "whsec_second_workspace_secret"  # noqa: S105 - test webhook HMAC secret
+    with session_scope() as db:
+        second_ws = Workspace(
+            name="Second Workspace",
+            slug="second-workspace",
+            description="Webhook isolation test",
+        )
+        db.add(second_ws)
+        db.flush()
+        db.add(
+            Repository(
+                workspace_id=second_ws.id,
+                provider="github",
+                owner="acme",
+                name="demo-service",
+                full_name="acme/demo-service",
+                visibility="private",
+                default_branch="main",
+                status="ready",
+                settings={"ref": "main", "auto_scan": True},
+            )
+        )
+        db.add(
+            Integration(
+                workspace_id=second_ws.id,
+                provider="github",
+                kind="pat",
+                webhook_secret_encrypted=encrypt_secret(second_secret),
+                auto_scan=True,
+                post_pr_summary=False,
+            )
+        )
+        db.commit()
+
+    second_sig = (
+        "sha256=" + hmac.new(second_secret.encode(), pr_payload, hashlib.sha256).hexdigest()
+    )
+    routed = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-43",
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": second_sig,
+        },
+    )
+    assert routed.status_code == 202
+    assert routed.json()["queued"] is True
+    assert len(queued_jobs) == 2
 
     # Verify _maybe_post_pr_summary respects opt-in and posts redacted comment
     posted: list[tuple[str, int, str]] = []

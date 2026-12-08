@@ -17,9 +17,10 @@ import {
   X,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { useAuth } from "../lib/useAuth";
 import type { NotificationItem } from "../types/api";
-import { Button, cn, Modal } from "./ui";
+import { Button, Modal } from "./ui";
+import { cn } from "../lib/utils";
 
 export function AppShell() {
   const {
