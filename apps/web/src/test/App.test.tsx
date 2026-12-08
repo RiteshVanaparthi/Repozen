@@ -1,0 +1,276 @@
+import React from "react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { AuthProvider } from "../lib/auth";
+import { AppRoutes } from "../App";
+import { DashboardPage } from "../pages/DashboardPage";
+import { FindingsPage } from "../pages/FindingsPage";
+import { FindingDetailPage } from "../pages/FindingDetailPage";
+import { AIAssistantPage } from "../pages/AIAssistantPage";
+import { ErrorBanner, PermissionDeniedBanner } from "../components/ui";
+import { ApiRequestError } from "../lib/api";
+
+function renderWithRouter(ui: React.ReactNode, initialEntries = ["/"]) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={qc}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Repozen Frontend Component Suite", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("redirects unauthenticated users to login and allows sign in", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({ error: { code: "unauthorized", message: "Auth required" } }),
+          { status: 401 },
+        );
+      }
+      if (url.endsWith("/auth/login")) {
+        return new Response(
+          JSON.stringify({
+            user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01T00:00:00Z" },
+            workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+            csrf_token: "csrf-123",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <AuthProvider>
+          <MemoryRouter initialEntries={["/dashboard"]}>
+            <AppRoutes />
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/Sign in to Repozen/i)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Email address/i), "dev@example.com");
+    await userEvent.type(screen.getByLabelText(/Password/i), "CorrectHorseBattery9");
+    await userEvent.click(screen.getByRole("button", { name: /Sign in/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/auth/login",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+  });
+
+  it("renders dashboard persisted stats and accessible table toggle", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/findings/stats")) {
+          return new Response(
+            JSON.stringify({
+              total: 4,
+              active: 3,
+              fixable: 1,
+              by_severity: { critical: 1, high: 2 },
+              by_status: { open: 3, fixed: 1 },
+              by_category: { secret: 1, sast: 2 },
+              by_scanner: { gitleaks: 1 },
+              by_repository: [{ repository_id: "r1", repository_name: "core/api", findings: 3 }],
+              mean_time_to_fix_hours: 4.5,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/repositories")) {
+          return new Response(
+            JSON.stringify({ items: [{ id: "r1", full_name: "core/api", status: "ready", languages: {} }] }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<DashboardPage />);
+    expect(await screen.findByText("Workspace Overview")).toBeInTheDocument();
+    expect(screen.getByText("4.5h")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Table view/i }));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+  });
+
+  it("renders findings inbox and masked secret detail safely", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "viewer" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/workspaces/w1/findings?")) {
+          return new Response(
+            JSON.stringify({
+              total: 1,
+              items: [
+                {
+                  id: "f1",
+                  repository_id: "r1",
+                  repository_name: "core/api",
+                  category: "secret",
+                  scanner: "builtin-secrets",
+                  rule_id: "repozen-aws-access-key",
+                  title: "AWS access key ID exposed",
+                  severity: "critical",
+                  source_severity: "critical",
+                  confidence: "high",
+                  priority_score: 98,
+                  priority_factors: [],
+                  status: "open",
+                  package_name: null,
+                  package_version: null,
+                  path: "settings.py",
+                  start_line: 3,
+                  fix_available: false,
+                  fixed_version: null,
+                  occurrence_count: 1,
+                  assignee_id: null,
+                  labels: [],
+                  suppressed_until: null,
+                  created_at: "2026-01-01Z",
+                  updated_at: "2026-01-01Z",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/findings/f1")) {
+          return new Response(
+            JSON.stringify({
+              id: "f1",
+              repository_id: "r1",
+              repository_name: "core/api",
+              category: "secret",
+              scanner: "builtin-secrets",
+              rule_id: "repozen-aws-access-key",
+              title: "AWS access key ID exposed",
+              severity: "critical",
+              source_severity: "critical",
+              confidence: "high",
+              priority_score: 98,
+              priority_factors: [{ label: "Source severity: critical", delta: 85 }],
+              status: "open",
+              description: "Key exposed",
+              remediation: "Rotate key",
+              evidence: { path: "settings.py", start_line: 3, snippet: 'AWS_KEY = "AKIA************"' },
+              references: [],
+              comments: [],
+              history: [],
+              occurrences: [],
+              suppressions: [],
+              labels: [],
+              occurrence_count: 1,
+              fix_available: false,
+              created_at: "2026-01-01Z",
+              updated_at: "2026-01-01Z",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<FindingsPage />);
+    expect(await screen.findByText("AWS access key ID exposed")).toBeInTheDocument();
+
+    renderWithRouter(
+      <Routes>
+        <Route path="/findings/:id" element={<FindingDetailPage />} />
+      </Routes>,
+      ["/findings/f1"],
+    );
+    expect(await screen.findByText(/Secret values are masked and never logged/i)).toBeInTheDocument();
+    expect(screen.getByText(/AKIA\*\*\*\*/)).toBeInTheDocument();
+    expect(screen.getByText(/Viewer role has read-only access/i)).toBeInTheDocument();
+  });
+
+  it("renders AI privacy state and permission/error banners", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/ai/config")) {
+          return new Response(
+            JSON.stringify({
+              provider: "disabled",
+              base_url: null,
+              model: null,
+              external_enabled: false,
+              disclosure_acknowledged: false,
+              api_key_configured: false,
+              available: false,
+              reason: "AI assistance has not been configured for this workspace",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<AIAssistantPage />);
+    expect(await screen.findByText(/Provider: disabled/i)).toBeInTheDocument();
+
+    render(<ErrorBanner error={new ApiRequestError(403, "forbidden", "Admin role required")} />);
+    expect(screen.getByText("Permission required")).toBeInTheDocument();
+    render(<PermissionDeniedBanner message="Access denied" />);
+    expect(screen.getByText("Access denied")).toBeInTheDocument();
+  });
+});
