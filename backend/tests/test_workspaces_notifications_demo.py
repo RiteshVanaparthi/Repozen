@@ -162,3 +162,20 @@ def test_demo_seeding_creates_indexed_demo_workspace(client: TestClient) -> None
         job_id = job.id
     done = wait_for_job(job_id, timeout=30)
     assert done and done.status == "succeeded"
+
+
+def test_trace_context_and_health_metrics_headers(client: TestClient) -> None:
+    resp = client.get(
+        "/healthz",
+        headers={"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("X-Trace-ID") == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert resp.headers.get("X-Request-ID")
+
+    metrics = client.get("/metrics")
+    assert metrics.status_code == 200
+    payload = metrics.json()
+    assert payload["service"] == "repozen-api"
+    assert "jobs" in payload
+    assert "queue_depth" in payload["jobs"]

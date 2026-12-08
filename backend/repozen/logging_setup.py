@@ -21,6 +21,7 @@ class JsonFormatter(logging.Formatter):
         }
         attrs = (
             "request_id",
+            "trace_id",
             "user_id",
             "workspace_id",
             "method",

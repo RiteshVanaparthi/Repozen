@@ -12,7 +12,8 @@
 | **Phase 4 & 5** | Incremental indexing foundation, `DependencyEdge` population, parser/OSV/scanner adapter & redaction tests | **Completed** | `8e08250` — 40 tests passing; fixed v2/v3 lockfile BFS chains & warnings |
 | **Phase 6, 7 & 8** | `/findings/{id}/history`, scan comparison, trends, report provenance, AI `/propose-fix` + `/summarise-scan` + preview + uncertainty guard, GitHub PR webhooks & opt-in summaries | **Completed** | `466d267` — 43 tests passing; fixed `fpdf2` `multi_cell` `x`-margin bug |
 | **Phase 9** | Complete React + TypeScript + Vite + Tailwind + TanStack Query frontend (`apps/web/`) + Vitest component tests | **Completed** | `363903f` — 4 Vitest tests + Vite production build passing |
-| **Phase 10** | Production Dockerfiles, `docker-compose.yml`, backup/restore scripts, GitHub Actions CI, Playwright & backend E2E tests, deployment/user/API docs | **Completed** | 47 backend tests (72.37% coverage), 4 frontend tests, `docker compose config` valid |
+| **Phase 10** | Production Dockerfiles, `docker-compose.yml`, backup/restore scripts, GitHub Actions CI, Playwright & backend E2E tests, deployment/user/API docs | **Completed** | `28a1660` — 47 backend tests (72.37%), 4 frontend tests, `docker compose config` valid |
+| **Final Polish & Smoke** | W3C `traceparent` / `X-Trace-ID` correlation, Dependency Introduction Graph UI panel, live Uvicorn HTTP smoke check | **Completed** | 48 backend tests (72.41% coverage), 4 frontend tests, live HTTP checks passing |
 
 ## Completed Work
 - **Phase 0 & 1:** Fixed all `ruff`, `mypy`, and runtime bugs (`Finding.path` crash in `api/findings.py` and `services/ai.py`, unfiltered `total` in `api/repositories.py`, hardcoded `fixed_findings=0` in `scanners/pipeline.py`). Generated `backend/alembic/versions/30f776f4c5e7_initial_schema.py` + `test_migrations.py`. Created core docs & ADRs.
@@ -21,6 +22,7 @@
 - **Phase 6, 7 & 8:** Added `GET /findings/{id}/history`, `GET /repositories/{id}/scans/compare`, `GET /workspaces/{id}/trends`, full scan provenance & coverage limitations in JSON/SARIF/HTML/PDF exports (and fixed `fpdf2` `multi_cell` margin bug), AI `/ai/propose-fix` with unified diff validation & rollback guidance, `/ai/summarise-scan`, `preview_only` redacted outbound payload inspection, insufficient-evidence guard, GitHub `pull_request` webhook handling + opt-in PR summary comments, and `test_reports_ai_github.py`.
 - **Phase 9:** Built complete React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + Recharts frontend in `apps/web/` covering all 14 required screens and states, plus Vitest + Testing Library component tests.
 - **Phase 10:** Built non-root production Dockerfiles (`infra/docker/api.Dockerfile`, `worker.Dockerfile` with `gitleaks` & `semgrep`, `web.Dockerfile`), `infra/nginx/nginx.conf`, `docker-compose.yml` (PostgreSQL 16, Redis 7, API, worker, web, optional `ollama` profile), `infra/scripts/backup.sh` & `restore.sh`, `tests/fixtures/sample-repo/`, `backend/tests/test_e2e_critical_journey.py`, `backend/tests/test_workspaces_notifications_demo.py`, `apps/web/e2e/critical-journey.spec.ts`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, `docs/USER_GUIDE.md`, `docs/TROUBLESHOOTING.md`, `docs/API.md`, and `README.md`.
+- **Final Polish:** Added W3C `traceparent` / `X-Trace-ID` correlation in `middleware.py` and `logging_setup.py`, rendered the Dependency Introduction Graph edge explorer in `RepositoryDetailPage.tsx`, and added `test_trace_context_and_health_metrics_headers`.
 
 ## Pending Tasks
 - None for Release 1 / 1.5 scope. Optional future enhancements (Release 2+) are documented in the blueprint roadmap.
@@ -31,14 +33,16 @@
 - Email delivery (SMTP/provider) is not configured out of the box; non-production environments return invitation/reset URLs cleanly for testing.
 
 ## Test Results
-- **Phase 10 (Final Verification):**
+- **Final Verification (after last edit):**
   - `ruff check backend`: 0 errors
   - `mypy backend/repozen`: 0 errors across 58 source files
-  - `pytest tests --cov=repozen --cov-fail-under=70`: **47 passed**, **72.37% coverage**
-  - `apps/web`: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (**4 passed**), `npm run build` (clean Vite bundle)
-  - `docker compose config -q`: valid
+  - `pytest tests --cov=repozen --cov-fail-under=70`: **48 passed**, **72.41% coverage**
+  - `apps/web`: `npm run typecheck` (0 errors), `npm run lint` (0 errors, 4 warnings), `npm test` (**4 passed**), `npm run build` (clean Vite bundle)
+  - Live Uvicorn HTTP smoke test: `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, `database=ok`), `GET /metrics` (`200`)
+  - `docker compose config -q`: exit 0 (Note: `docker info` failed on host because Docker Desktop daemon could not start in this Windows environment; live container image builds/runs were not executed locally)
 
 ## GitHub Commits
+- `28a1660` — `feat(infra,ci,docs,e2e): add Dockerfiles, Compose, CI workflow, backup scripts, E2E tests & production docs`
 - `363903f` — `feat(web): build complete React + TypeScript + Vite frontend and Vitest component suite`
 - `466d267` — `feat(findings,reports,ai,github): add scan compare, report provenance, AI diff/summary/preview, PR automation & tests`
 - `8e08250` — `feat(indexing,scanners): add incremental indexing, dependency graph edges, lockfile BFS fix & scanner/parser tests`

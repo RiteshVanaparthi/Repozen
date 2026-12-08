@@ -32,7 +32,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         settings = get_settings()
         request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        trace_id = _extract_trace_id(request)
         request.state.request_id = request_id
+        request.state.trace_id = trace_id
         start = time.perf_counter()
         try:
             response = await call_next(request)
@@ -42,6 +44,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 "unhandled request error",
                 extra={
                     "request_id": request_id,
+                    "trace_id": trace_id,
                     "method": request.method,
                     "path": request.url.path,
                     "duration_ms": round(duration, 1),
@@ -50,6 +53,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             raise
         duration = (time.perf_counter() - start) * 1000
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Trace-ID"] = trace_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -103,6 +107,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             "request",
             extra={
                 "request_id": request_id,
+                "trace_id": trace_id,
                 "method": request.method,
                 "path": path,
                 "status_code": response.status_code,
@@ -110,6 +115,19 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             },
         )
         return response
+
+
+def _extract_trace_id(request: Request) -> str:
+    """Extract an OpenTelemetry W3C traceparent or X-Trace-ID, or generate one."""
+    traceparent = request.headers.get("traceparent", "").strip()
+    if traceparent:
+        parts = traceparent.split("-")
+        if len(parts) >= 2 and len(parts[1]) == 32:
+            return parts[1]
+    header_trace = request.headers.get("X-Trace-ID", "").strip()
+    if header_trace and len(header_trace) <= 64:
+        return header_trace
+    return uuid.uuid4().hex
 
 
 def _requires_csrf(path: str) -> bool:

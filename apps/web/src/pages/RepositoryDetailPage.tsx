@@ -710,6 +710,54 @@ export function RepositoryDetailPage() {
               </table>
             )}
           </Card>
+
+          {graphQuery.data && graphQuery.data.edges.length > 0 && (
+            <Card className="p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold">Dependency Introduction Graph</h3>
+                  <p className="text-xs text-slate-500">
+                    Parent-to-child resolution edges persisted from lockfiles (
+                    {graphQuery.data.nodes.length} packages, {graphQuery.data.edges.length} edges)
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {(() => {
+                  const nodeById = new Map(
+                    graphQuery.data.nodes.map((node) => [node.id, node]),
+                  );
+                  return graphQuery.data.edges.slice(0, 24).map((edge) => {
+                    const src = nodeById.get(edge.source);
+                    const tgt = nodeById.get(edge.target);
+                    if (!src || !tgt) return null;
+                    return (
+                      <div
+                        key={edge.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono dark:border-slate-800"
+                      >
+                        <span className="truncate text-slate-700 dark:text-slate-300">
+                          {src.name}
+                          {src.version ? `@${src.version}` : ""}
+                        </span>
+                        <span className="text-slate-400 shrink-0">-&gt;</span>
+                        <span
+                          className={`truncate font-semibold ${
+                            tgt.vulnerable
+                              ? "text-rose-500"
+                              : "text-slate-900 dark:text-slate-100"
+                          }`}
+                        >
+                          {tgt.name}
+                          {tgt.version ? `@${tgt.version}` : ""}
+                        </span>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            </Card>
+          )}
         </div>
       )}
 
