@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Production-ready baseline complete across all phases
+**Status:** Release 1 / 1.5 implementation and production-readiness follow-up are complete and pushed; GitHub Actions run `48359269334` passed.
 
 ## Phase Summary
 
@@ -15,6 +15,7 @@
 | **Phase 10** | Production Dockerfiles, `docker-compose.yml`, backup/restore scripts, GitHub Actions CI, Playwright & backend E2E tests, deployment/user/API docs | **Completed** | `28a1660` — 47 backend tests (72.37%), 4 frontend tests, `docker compose config` valid |
 | **Final Polish & Smoke** | W3C `traceparent` / `X-Trace-ID` correlation, Dependency Introduction Graph UI panel, live Uvicorn HTTP smoke check | **Completed** | 48 backend tests (72.41% coverage), 4 frontend tests, live HTTP checks passing |
 | **Security & Deployment Hardening** | Cross-workspace GitHub webhook routing, GitHub API SSRF controls, migration startup ordering, CSP headers, frontend module cleanup and bundle splitting | **Completed** | `a80286b` — 52 backend tests (72.43% coverage), 4 frontend tests, live HTTP smoke passing |
+| **Production Readiness Follow-up** | GitHub redirect validation, strict production settings, loopback-only Compose ports, private backups, request ID bounds, CI secret-scan cleanup and pinned Actions | **Completed** | `1dbe684` — 65 backend tests (72.70% coverage), 4 frontend tests; run `48359269334` passed all jobs and image builds |
 
 ## Completed Work
 - **Phase 0 & 1:** Fixed all `ruff`, `mypy`, and runtime bugs (`Finding.path` crash in `api/findings.py` and `services/ai.py`, unfiltered `total` in `api/repositories.py`, hardcoded `fixed_findings=0` in `scanners/pipeline.py`). Generated `backend/alembic/versions/30f776f4c5e7_initial_schema.py` + `test_migrations.py`. Created core docs & ADRs.
@@ -25,25 +26,34 @@
 - **Phase 10:** Built non-root production Dockerfiles (`infra/docker/api.Dockerfile`, `worker.Dockerfile` with `gitleaks` & `semgrep`, `web.Dockerfile`), `infra/nginx/nginx.conf`, `docker-compose.yml` (PostgreSQL 16, Redis 7, API, worker, web, optional `ollama` profile), `infra/scripts/backup.sh` & `restore.sh`, `tests/fixtures/sample-repo/`, `backend/tests/test_e2e_critical_journey.py`, `backend/tests/test_workspaces_notifications_demo.py`, `apps/web/e2e/critical-journey.spec.ts`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md`, `docs/USER_GUIDE.md`, `docs/TROUBLESHOOTING.md`, `docs/API.md`, and `README.md`.
 - **Final Polish:** Added W3C `traceparent` / `X-Trace-ID` correlation in `middleware.py` and `logging_setup.py`, rendered the Dependency Introduction Graph edge explorer in `RepositoryDetailPage.tsx`, and added `test_trace_context_and_health_metrics_headers`.
 - **Security & Deployment Hardening:** Fixed GitHub webhook repository routing so duplicate repository names across workspaces are validated against the matching workspace webhook secret. Added private/local-network validation for configurable GitHub API URLs, a dedicated Compose migration service with API/worker startup dependencies, CSP and browser security headers for the nginx delivery layer, isolated frontend auth/utility exports to remove Fast Refresh lint warnings, and split vendor bundles to remove production chunk-size warnings. Added SSRF and cross-workspace webhook regression coverage.
+- **Production Readiness Follow-up:** GitHub archive redirects are now validated before the redirected request, bounded to five hops, restricted to HTTPS GitHub hosts, and stripped of credentials; production GitHub API URLs require HTTPS. Production startup now rejects short/reused encryption keys, weak PostgreSQL URL passwords, HTTP/private web origins, and CORS lists that omit the public URL. Compose publishes API/web ports on loopback, hides `/metrics` from the public web proxy, and runs migrations once through the migration service. Backup scripts use restrictive file permissions and Compose container credentials. Request/trace IDs are bounded and security headers remain on rejected requests. CI actions are pinned to immutable SHAs, scanner-shaped test values are built at runtime, and CI now builds the worker image as well.
 
 ## Pending Tasks
-- None for Release 1 / 1.5 scope. Optional future enhancements (Release 2+) are documented in the blueprint roadmap.
+- None for Release 1 / 1.5. Optional future enhancements (Release 2+) remain documented in the blueprint roadmap.
 
 ## Known Issues & Limitations
 - External scanner binaries (`gitleaks`, `semgrep`) are optional in bare-metal local dev; when absent outside `worker.Dockerfile`, Repozen transparently falls back to built-in rulesets and records a `degraded` warning.
 - Lockfile support covers `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`; `yarn.lock`, `pnpm-lock.yaml`, and `poetry.lock` emit explicit coverage warnings.
 - Email delivery (SMTP/provider) is not configured out of the box; non-production environments return invitation/reset URLs cleanly for testing.
+- The current Windows workstation has no active Docker daemon or WSL distro, so live container startup could not be checked locally; GitHub CI successfully built all three production images.
+- `Starlette TestClient` emits a deprecation warning with the installed `httpx` package; all current backend tests pass.
 
 ## Test Results
-- **Final Verification (after last edit):**
+- **Production Readiness Follow-up (2026-12-09):**
   - `ruff check backend`: 0 errors
   - `mypy backend/repozen`: 0 errors across 58 source files
-  - `pytest backend/tests --cov=repozen --cov-fail-under=70`: **52 passed**, **72.43% coverage**
+  - `pytest backend/tests --cov=repozen --cov-fail-under=70`: **65 passed**, **72.70% coverage**
   - `apps/web`: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (**4 passed**), `npm run build` (clean split-vendor Vite bundle)
-  - Live Uvicorn HTTP smoke test: `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, `database=ok`), `GET /metrics` (`200`)
-  - `docker compose config -q`: exit 0 (Note: `docker info` failed on host because Docker Desktop daemon could not start in this Windows environment; live container image builds/runs were not executed locally)
+  - `docker compose config -q`: exit 0
+  - Bash syntax checks for backup/restore scripts: pass
+  - Static scan of tracked files for token-shaped GitHub/AWS credentials: 0 matches
+  - Docker image builds and live container checks: not run locally; no active Docker daemon is available.
+  - Remote GitHub Actions for `1dbe684`: run `48359269334` passed backend (including PostgreSQL migrations/tests), frontend, Gitleaks, Compose validation, and API/worker/web image builds.
+
+- **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `1dbe684` — `feat(security,infra,ci): harden production deployment` (pushed; remote CI passed)
 - `a80286b` — `feat(security,infra,web): harden GitHub webhook routing and startup`
 - `28a1660` — `feat(infra,ci,docs,e2e): add Dockerfiles, Compose, CI workflow, backup scripts, E2E tests & production docs`
 - `363903f` — `feat(web): build complete React + TypeScript + Vite frontend and Vitest component suite`
