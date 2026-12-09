@@ -8,7 +8,13 @@ import logging
 import zipfile
 from pathlib import Path
 
-from conftest import csrf_headers, register, workspace_id
+from conftest import (
+    csrf_headers,
+    register,
+    synthetic_aws_access_key,
+    synthetic_github_token,
+    workspace_id,
+)
 from fastapi.testclient import TestClient
 
 from repozen.jobs.queue import wait_for_job
@@ -179,8 +185,8 @@ def test_finding_priority_and_secret_redaction() -> None:
     assert any("Direct dependency" in f["label"] for f in factors)
 
     # Ensure raw secrets never survive redaction or JSON logging
-    fake_gh = "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"
-    fake_aws = "AKIA1234567890ABCDEF"
+    fake_gh = synthetic_github_token()
+    fake_aws = synthetic_aws_access_key()
     raw_msg = f"Failed using token={fake_gh} key={fake_aws}"
     assert fake_gh not in redact_text(raw_msg)
     assert fake_aws not in redact_text(raw_msg)

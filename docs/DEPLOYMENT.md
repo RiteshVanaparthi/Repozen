@@ -30,13 +30,16 @@ Open `http://localhost:5173`. Vite proxies `/api`, `/healthz`, `/readyz`, and `/
 1. Copy `.env.example` to `.env` and populate production secrets:
    - `REPOZEN_ENVIRONMENT=production`
    - `REPOZEN_SECRET_KEY` (at least 32 random chars)
-   - `REPOZEN_ENCRYPTION_KEY` (valid Fernet key or high-entropy passphrase)
+   - `REPOZEN_ENCRYPTION_KEY` (at least 32 random chars, separate from the secret key)
    - `REPOZEN_SECURE_COOKIES=true` (behind TLS reverse proxy)
-   - `POSTGRES_PASSWORD` (strong database password)
+   - `POSTGRES_PASSWORD` (at least 32 URL-safe random characters; `openssl rand -hex 32` is suitable)
+   - `REPOZEN_PUBLIC_WEB_URL` and `REPOZEN_ALLOWED_ORIGINS` (the same public HTTPS origin)
+   - The Compose web and API ports bind to `127.0.0.1` by default. Put a TLS reverse proxy in front of `127.0.0.1:8080`; the API listens on `127.0.0.1:8000` for local operations and internal monitoring.
 2. Start the stack:
    ```bash
    docker compose up -d --build
    ```
+   Compose runs the one-shot `migrate` service before the API and worker start. For other deployment platforms, run `alembic upgrade head` as a release job before rolling out application instances.
    Optional local Ollama AI profile:
    ```bash
    docker compose --profile ai up -d --build
@@ -44,7 +47,7 @@ Open `http://localhost:5173`. Vite proxies `/api`, `/healthz`, `/readyz`, and `/
 3. Verify health:
    - `GET /healthz` (liveness)
    - `GET /readyz` (PostgreSQL + Redis readiness)
-   - `GET /metrics` (queue depth, scanner availability, job durations)
+   - `GET http://127.0.0.1:8000/metrics` from the host or scrape `http://api:8000/metrics` from an internal monitoring service; the public web proxy returns 404 for metrics.
 
 ## 3. Scalable Cloud Reference Architecture
 
@@ -55,6 +58,6 @@ Open `http://localhost:5173`. Vite proxies `/api`, `/healthz`, `/readyz`, and `/
 
 ## 4. Backup, Restore & Retention
 
-- **Backup:** `./infra/scripts/backup.sh ./backups/daily` (creates `pg_dump -Fc` + `data.tar.gz`).
+- **Backup:** `./infra/scripts/backup.sh ./backups/daily` (creates `pg_dump -Fc` + `data.tar.gz` in a mode-700 directory with mode-600 artifacts; database names are read inside the Compose container).
 - **Restore:** `./infra/scripts/restore.sh ./backups/daily`. Test restoration quarterly in an isolated staging environment.
 - **Retention & Deletion:** Deleting a repository (`DELETE /api/v1/repositories/{id}`) or workspace (`DELETE /api/v1/workspaces/{id}`) removes database records and deletes all extracted snapshots and uploaded archives from disk (`remove_repository_data`). Historical snapshots beyond `REPOZEN_SNAPSHOT_KEEP` (default `2`) are automatically pruned after indexing.

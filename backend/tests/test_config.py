@@ -1,0 +1,59 @@
+"""Production configuration must reject credentials and origins with unsafe defaults."""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from repozen.config import Settings
+
+
+def _production_settings(**overrides: object) -> Settings:
+    db_password = "db-" + "a" * 61
+    values: dict[str, object] = {
+        "environment": "production",
+        "secret_key": "secret-" + "s" * 57,
+        "encryption_key": "encrypt-" + "e" * 56,
+        "secure_cookies": True,
+        "database_url": f"postgresql+psycopg://repozen:{db_password}@postgres:5432/repozen",
+        "job_queue": "rq",
+        "redis_url": "redis://redis:6379/0",
+        "public_web_url": "https://repozen.example.com",
+        "allowed_origins": ["https://repozen.example.com"],
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def test_production_settings_accept_secure_configuration() -> None:
+    settings = _production_settings()
+    assert settings.public_web_url == "https://repozen.example.com"
+    assert settings.is_production
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_message"),
+    [
+        (
+            {"database_url": "postgresql+psycopg://repozen:repozen_dev_password@postgres:5432/repozen"},
+            "strong password of at least 32 characters",
+        ),
+        ({"public_web_url": "http://repozen.example.com"}, "public HTTPS origin"),
+        (
+            {"allowed_origins": ["https://repozen.example.com", "http://localhost:5173"]},
+            "only public HTTPS origins",
+        ),
+        (
+            {"allowed_origins": ["https://other.example.com"]},
+            "must include REPOZEN_PUBLIC_WEB_URL",
+        ),
+        ({"encryption_key": "too-short"}, "must be at least 32 characters"),
+    ],
+)
+def test_production_settings_reject_unsafe_values(
+    overrides: dict[str, object], expected_message: str
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        _production_settings(**overrides)
+
+    assert expected_message in str(exc_info.value)

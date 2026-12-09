@@ -8,7 +8,7 @@ import io
 import json
 import zipfile
 
-from conftest import csrf_headers, register, workspace_id
+from conftest import csrf_headers, register, synthetic_github_token, workspace_id
 from fastapi.testclient import TestClient
 
 from repozen.jobs.queue import wait_for_job
@@ -153,7 +153,7 @@ def test_ai_privacy_preview_insufficient_evidence_and_propose_fix(
                     {
                         "README.md": "# AI Repo\n",
                         "app/main.py": "def run_expr(user_data):\n    return eval(user_data)\n",
-                        "app/secret.py": 'TOKEN = "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"\n',
+                        "app/secret.py": f'TOKEN = "{synthetic_github_token()}"\n',
                     }
                 ),
             )
@@ -226,7 +226,7 @@ def test_ai_privacy_preview_insufficient_evidence_and_propose_fix(
         f"{API}/workspaces/{ws}/ai/answer",
         json={
             "repository_id": repo_id,
-            "question": "Check TOKEN ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD in secret.py",
+            "question": f"Check TOKEN {synthetic_github_token()} in secret.py",
             "preview_only": True,
         },
         headers=hdrs,
@@ -236,7 +236,7 @@ def test_ai_privacy_preview_insufficient_evidence_and_propose_fix(
     assert p_body["preview_only"] is True
     assert len(calls) == 0
     serialized_payload = json.dumps(p_body["outbound_payload"])
-    assert "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD" not in serialized_payload
+    assert synthetic_github_token() not in serialized_payload
     assert "untrusted data" in serialized_payload
 
     # 5. Insufficient evidence returns honestly without calling provider
@@ -307,7 +307,7 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
             provider="github",
             kind="pat",
             external_account="acme-bot",
-            token_encrypted=encrypt_secret("ghp_dummy_token_for_test_only_1234567890"),
+            token_encrypted=encrypt_secret(synthetic_github_token()),
             webhook_secret_encrypted=encrypt_secret(secret),
             auto_scan=True,
             post_pr_summary=True,

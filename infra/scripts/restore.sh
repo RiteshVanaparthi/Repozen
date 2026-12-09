@@ -10,11 +10,11 @@ if [[ ! -f "${BACKUP_DIR}/repozen.dump" ]]; then
 fi
 
 echo "Restoring PostgreSQL from ${BACKUP_DIR}/repozen.dump ..."
-cat "${BACKUP_DIR}/repozen.dump" | docker compose exec -T postgres pg_restore -U "${POSTGRES_USER:-repozen}" -d "${POSTGRES_DB:-repozen}" --clean --if-exists
+docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < "${BACKUP_DIR}/repozen.dump"
 
 if [[ -f "${BACKUP_DIR}/data.tar.gz" ]]; then
   echo "Restoring /app/data from ${BACKUP_DIR}/data.tar.gz ..."
-  cat "${BACKUP_DIR}/data.tar.gz" | docker compose exec -T api tar -xzf - -C /app
+  docker compose exec -T api tar -xzf - -C /app < "${BACKUP_DIR}/data.tar.gz"
 fi
 
 echo "Restore completed. Run 'docker compose restart api worker' to verify."

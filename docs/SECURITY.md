@@ -6,7 +6,7 @@
 2. **CSRF & Headers:** `RequestContextMiddleware` enforces `X-CSRF-Token` matching the CSRF cookie plus `Origin` allow-list on unsafe HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`), alongside `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, HSTS (when `secure_cookies=true`), and strict CSP.
 3. **Secrets at Rest:** Integration tokens, webhook secrets, and AI API keys are encrypted with Fernet (`REPOZEN_ENCRYPTION_KEY`, required in production).
 4. **Worker & Scanner Isolation:** Production Docker workers run as non-root with no Docker socket, `shell=False`, sanitised tool environments (`HOME`/`XDG_*` isolated to temporary directories), and hard execution timeouts.
-5. **Production Configuration Guards:** Startup fails fast in `REPOZEN_ENVIRONMENT=production` if `SECRET_KEY` is weak/default, `ENCRYPTION_KEY` is unset, `SECURE_COOKIES` is false, `DATABASE_URL` is not PostgreSQL, `JOB_QUEUE` is not `rq`, or `SEED_DEMO` is true.
+5. **Production Configuration Guards:** Startup fails fast in `REPOZEN_ENVIRONMENT=production` if app/encryption/database secrets are missing or too short, the encryption key reuses the signing key, cookies are insecure, PostgreSQL/RQ is not configured, demo seeding is enabled, the public URL or CORS origins are not public HTTPS origins, or the public URL is absent from the CORS allowlist.
 
 ## Responsible Disclosure
 

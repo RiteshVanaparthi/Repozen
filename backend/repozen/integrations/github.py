@@ -66,12 +66,12 @@ def _headers(token: str | None) -> dict[str, str]:
     return headers
 
 
-def _client(timeout: float = 30, follow_redirects: bool = False) -> httpx.Client:
+def _client(timeout: float = 30) -> httpx.Client:
     validate_github_api_url(get_settings().github_api_url)
     return httpx.Client(
         base_url=get_settings().github_api_url.rstrip("/"),
         timeout=httpx.Timeout(timeout, connect=10),
-        follow_redirects=follow_redirects,
+        follow_redirects=False,
         headers=_headers(None),
     )
 
@@ -90,6 +90,8 @@ def validate_github_api_url(url: str) -> str:
         if parsed.scheme != "https":
             raise GitHubError("GitHub API URL must use HTTPS", 400)
         return url.rstrip("/")
+    if settings.is_production and parsed.scheme != "https":
+        raise GitHubError("GitHub API URL must use HTTPS in production", 400)
     try:
         hostname_ip = ipaddress.ip_address(parsed.hostname)
     except ValueError:
@@ -128,6 +130,64 @@ def validate_github_api_url(url: str) -> str:
     elif parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise GitHubError("Local GitHub API URLs are only allowed for development", 400)
     return url.rstrip("/")
+
+
+def _validate_download_url(url: str) -> str:
+    """Validate a redirect destination before making a request to it."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError as exc:
+        raise GitHubError("GitHub returned an unsafe download URL", 502) from exc
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise GitHubError("GitHub returned an unsafe download URL", 502)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise GitHubError("GitHub returned an unsafe download URL", 502) from exc
+    if port not in {None, 443}:
+        raise GitHubError("GitHub returned an unsafe download URL", 502)
+    host = parsed.hostname.lower()
+    if host not in ALLOWED_API_HOSTS and not host.endswith(ALLOWED_REDIRECT_SUFFIXES):
+        raise GitHubError("GitHub returned an unexpected download host", 502)
+    if parsed.fragment:
+        raise GitHubError("GitHub returned an unsafe download URL", 502)
+    return url
+
+
+def _open_archive_response(
+    client: httpx.Client, url: str, headers: dict[str, str]
+) -> httpx.Response:
+    """Follow only bounded, explicitly validated GitHub archive redirects.
+
+    Authorization is sent only to the configured GitHub API endpoint. Redirect
+    targets receive no request headers beyond the client's non-secret defaults.
+    """
+    for redirect_count in range(6):
+        response = client.send(
+            client.build_request("GET", url, headers=headers), stream=True
+        )
+        if response.status_code not in {301, 302, 303, 307, 308}:
+            return response
+        location = response.headers.get("Location")
+        try:
+            redirect_url = urllib.parse.urljoin(str(response.url), location or "")
+        except ValueError as exc:
+            response.close()
+            raise GitHubError("GitHub returned an invalid download redirect", 502) from exc
+        response.close()
+        client.cookies.clear()
+        if not location or redirect_count == 5:
+            raise GitHubError("GitHub returned too many or invalid download redirects", 502)
+        url = _validate_download_url(redirect_url)
+        headers = {}
+    raise GitHubError("GitHub returned too many download redirects", 502)
+
+
+def _handle_archive_error(response: httpx.Response) -> None:
+    """Map streaming archive failures without buffering an untrusted body."""
+    if response.status_code in {401, 403, 404}:
+        _handle_error(response)
+    raise GitHubError(f"GitHub archive request failed with status {response.status_code}", 502)
 
 
 def _handle_error(response: httpx.Response) -> None:
@@ -271,26 +331,23 @@ def fetch_repository_archive(
             prefix="repozen-gh-", suffix=".tar.gz", dir=settings.data_dir / "tmp", delete=False
         ) as handle:
             temp_path = Path(handle.name)
-            with (
-                _client(timeout=120, follow_redirects=True) as client,
-                client.stream(
-                    "GET", tarball_path, headers=_headers(token or configured_token())
-                ) as response,
-            ):
-                if response.status_code >= 400:
-                    _handle_error(response)
-                final_host = response.url.host or ""
-                if final_host not in ALLOWED_API_HOSTS and not final_host.endswith(
-                    ALLOWED_REDIRECT_SUFFIXES
-                ):
-                    raise GitHubError("GitHub returned an unexpected download host", 502)
-                total = 0
-                max_bytes = settings.repo_download_max_mb * 1024 * 1024
-                for chunk in response.iter_bytes(256 * 1024):
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise GitHubError("Repository archive exceeds the download limit")
-                    handle.write(chunk)
+            with _client(timeout=120) as client:
+                response = _open_archive_response(
+                    client, tarball_path, _headers(token or configured_token())
+                )
+                try:
+                    _validate_download_url(str(response.url))
+                    if response.status_code >= 400:
+                        _handle_archive_error(response)
+                    total = 0
+                    max_bytes = settings.repo_download_max_mb * 1024 * 1024
+                    for chunk in response.iter_bytes(256 * 1024):
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise GitHubError("Repository archive exceeds the download limit")
+                        handle.write(chunk)
+                finally:
+                    response.close()
         report = extract_tar_gz(temp_path, destination, ExtractionLimits.from_settings())
     except ArchiveSecurityError as exc:
         raise GitHubError(f"Repository archive rejected: {exc}", 400) from exc

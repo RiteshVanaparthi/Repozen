@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -24,6 +25,9 @@ CSRF_EXEMPT_PREFIXES = (
     "/readyz",
 )
 CSRF_EXEMPT_EXACT: set[str] = set()
+_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
+_TRACE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
+_W3C_TRACE_ID_RE = re.compile(r"[0-9a-fA-F]{32}\Z")
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -31,7 +35,12 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         settings = get_settings()
-        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        candidate_request_id = request.headers.get("X-Request-ID", "")
+        request_id = (
+            candidate_request_id
+            if _REQUEST_ID_RE.fullmatch(candidate_request_id)
+            else str(uuid.uuid4())
+        )
         trace_id = _extract_trace_id(request)
         request.state.request_id = request_id
         request.state.trace_id = trace_id
@@ -52,21 +61,23 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             )
             raise
         duration = (time.perf_counter() - start) * 1000
-        response.headers["X-Request-ID"] = request_id
-        response.headers["X-Trace-ID"] = trace_id
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        security_headers = {
+            "X-Request-ID": request_id,
+            "X-Trace-ID": trace_id,
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
+            "Cross-Origin-Opener-Policy": "same-origin",
+        }
         if settings.secure_cookies:
-            response.headers["Strict-Transport-Security"] = (
-                "max-age=31536000; includeSubDomains"
-            )
+            security_headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if not request.url.path.startswith("/docs"):
-            response.headers["Content-Security-Policy"] = (
+            security_headers["Content-Security-Policy"] = (
                 "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
             )
+        for name, value in security_headers.items():
+            response.headers[name] = value
 
         # CSRF and origin enforcement. Double-submit cookie + Origin allow-list.
         path = request.url.path
@@ -82,7 +93,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                     ),
                     status_code=403,
                     media_type="application/json",
-                    headers={"X-Request-ID": request_id},
+                    headers=security_headers,
                 )
                 return response
             cookie_token = request.cookies.get(settings.csrf_cookie_name)
@@ -99,7 +110,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                     ),
                     status_code=403,
                     media_type="application/json",
-                    headers={"X-Request-ID": request_id},
+                    headers=security_headers,
                 )
                 return response
 
@@ -122,10 +133,10 @@ def _extract_trace_id(request: Request) -> str:
     traceparent = request.headers.get("traceparent", "").strip()
     if traceparent:
         parts = traceparent.split("-")
-        if len(parts) >= 2 and len(parts[1]) == 32:
+        if len(parts) >= 4 and _W3C_TRACE_ID_RE.fullmatch(parts[1]) and parts[1] != "0" * 32:
             return parts[1]
     header_trace = request.headers.get("X-Trace-ID", "").strip()
-    if header_trace and len(header_trace) <= 64:
+    if _TRACE_ID_RE.fullmatch(header_trace):
         return header_trace
     return uuid.uuid4().hex
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import csrf_headers, register, workspace_id
+from conftest import csrf_headers, register, synthetic_github_token, workspace_id
 from fastapi.testclient import TestClient
 
 from repozen.demo import seed_demo_workspace
@@ -124,7 +124,7 @@ def test_github_integration_connect_update_disconnect(
     conn = client.post(
         f"{API}/workspaces/{ws}/integrations/github",
         json={
-            "token": "ghp_dummy_integration_token_1234567890",
+            "token": synthetic_github_token(),
             "auto_scan": True,
             "post_pr_summary": False,
         },
@@ -179,3 +179,27 @@ def test_trace_context_and_health_metrics_headers(client: TestClient) -> None:
     assert payload["service"] == "repozen-api"
     assert "jobs" in payload
     assert "queue_depth" in payload["jobs"]
+
+
+def test_request_correlation_headers_are_bounded_and_security_headers_survive_rejection(
+    client: TestClient,
+) -> None:
+    unsafe_headers = client.get(
+        "/healthz",
+        headers={
+            "X-Request-ID": "request-id-" + "a" * 80,
+            "X-Trace-ID": "trace id with spaces",
+        },
+    )
+    assert unsafe_headers.status_code == 200
+    assert unsafe_headers.headers["X-Request-ID"] != "request-id-" + "a" * 80
+    assert len(unsafe_headers.headers["X-Request-ID"]) <= 64
+    assert unsafe_headers.headers["X-Trace-ID"] != "trace id with spaces"
+
+    denied = client.post(
+        f"{API}/auth/logout", headers={"Origin": "https://attacker.example"}
+    )
+    assert denied.status_code == 403
+    assert denied.headers["X-Content-Type-Options"] == "nosniff"
+    assert denied.headers["X-Frame-Options"] == "DENY"
+    assert denied.headers["X-Trace-ID"]

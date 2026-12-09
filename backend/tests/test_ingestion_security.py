@@ -6,6 +6,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+import httpx
 import pytest
 from conftest import csrf_headers, register, workspace_id
 from fastapi.testclient import TestClient
@@ -18,7 +19,12 @@ from repozen.ingestion.archive import (
     extract_zip,
     safe_relative_path,
 )
-from repozen.integrations.github import GitHubError, validate_github_api_url
+from repozen.integrations.github import (
+    GitHubError,
+    _open_archive_response,
+    _validate_download_url,
+    validate_github_api_url,
+)
 from repozen.services.ai import validate_base_url
 
 API = "/api/v1"
@@ -144,3 +150,80 @@ def test_ssrf_blocks_disallowed_external_ai_urls(url: str) -> None:
 def test_github_api_url_blocks_private_targets(url: str) -> None:
     with pytest.raises(GitHubError):
         validate_github_api_url(url)
+
+
+def test_github_archive_redirect_rejects_private_target_before_request() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            302,
+            headers={"Location": "http://127.0.0.1/admin"},
+            request=request,
+        )
+
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(
+        base_url="https://api.github.com", transport=transport, follow_redirects=False
+    ) as client, pytest.raises(GitHubError, match="unsafe download URL"):
+        _open_archive_response(
+            client, "/repos/acme/app/tarball/main", {"Authorization": "Bearer test"}
+        )
+
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://api.github.com/repos/acme/app/tarball/main"
+
+
+def test_github_archive_redirect_strips_credentials_from_download_host() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.host == "api.github.com":
+            return httpx.Response(
+                302,
+                headers={"Location": "https://codeload.github.com/acme/app/tar.gz/main"},
+                request=request,
+            )
+        return httpx.Response(200, content=b"archive", request=request)
+
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(
+        base_url="https://api.github.com", transport=transport, follow_redirects=False
+    ) as client:
+        response = _open_archive_response(
+            client, "/repos/acme/app/tarball/main", {"Authorization": "Bearer test"}
+        )
+        try:
+            assert response.read() == b"archive"
+        finally:
+            response.close()
+
+    assert len(requests) == 2
+    assert requests[0].headers.get("Authorization") == "Bearer test"
+    assert "Authorization" not in requests[1].headers
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://github.com/archive",
+        "https://github.com.attacker.invalid/x",
+        "https://[::1",
+    ],
+)
+def test_github_archive_download_url_rejects_unsafe_urls(url: str) -> None:
+    with pytest.raises(GitHubError):
+        _validate_download_url(url)
+
+
+def test_production_github_api_url_requires_https(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "repozen.integrations.github.get_settings",
+        lambda: SimpleNamespace(is_production=True, is_test=False),
+    )
+    with pytest.raises(GitHubError, match="must use HTTPS in production"):
+        validate_github_api_url("http://github.enterprise.example/api/v3")

@@ -7,15 +7,19 @@ marked and rejected when REPOZEN_ENVIRONMENT=production.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import secrets
 import sys
+import urllib.parse
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = BACKEND_DIR.parent
@@ -117,8 +121,15 @@ class Settings(BaseSettings):
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
-            return [part.strip() for part in value.split(",") if part.strip()]
+            return [part.strip().rstrip("/") for part in value.split(",") if part.strip()]
+        if isinstance(value, list):
+            return [part.rstrip("/") if isinstance(part, str) else part for part in value]
         return value
+
+    @field_validator("public_web_url")
+    @classmethod
+    def _normalize_public_web_url(cls, value: str) -> str:
+        return value.rstrip("/")
 
     @property
     def is_production(self) -> bool:
@@ -166,21 +177,81 @@ class Settings(BaseSettings):
                 problems.append("REPOZEN_SECRET_KEY must be set to a strong random value")
             if len(self.secret_key) < 32:
                 problems.append("REPOZEN_SECRET_KEY must be at least 32 characters")
-            if not self.encryption_key:
-                problems.append("REPOZEN_ENCRYPTION_KEY is required in production")
+            if len(self.encryption_key) < 32:
+                problems.append("REPOZEN_ENCRYPTION_KEY must be at least 32 characters")
+            if self.encryption_key == self.secret_key:
+                problems.append("REPOZEN_ENCRYPTION_KEY must differ from REPOZEN_SECRET_KEY")
             if not self.secure_cookies:
                 problems.append("REPOZEN_SECURE_COOKIES must be true in production")
             if not self.database_url.startswith("postgresql"):
                 problems.append("PostgreSQL is required in production")
+            else:
+                try:
+                    db_password = make_url(self.database_url).password or ""
+                except (ArgumentError, ValueError, TypeError):
+                    db_password = ""
+                if len(db_password) < 32:
+                    problems.append(
+                        "Production PostgreSQL URL must contain a strong password "
+                        "of at least 32 characters"
+                    )
             if self.job_queue != "rq":
                 problems.append("REPOZEN_JOB_QUEUE=rq is required in production")
             if self.seed_demo:
                 problems.append("REPOZEN_SEED_DEMO must not be enabled in production")
+            if not self._is_production_https_url(self.public_web_url):
+                problems.append(
+                    "REPOZEN_PUBLIC_WEB_URL must be a public HTTPS origin in production"
+                )
+            normalized_origins = {origin.rstrip("/") for origin in self.allowed_origins}
+            if not normalized_origins or any(
+                not self._is_production_https_url(origin) for origin in normalized_origins
+            ):
+                problems.append("REPOZEN_ALLOWED_ORIGINS must contain only public HTTPS origins")
+            if self.public_web_url.rstrip("/") not in normalized_origins:
+                problems.append("REPOZEN_ALLOWED_ORIGINS must include REPOZEN_PUBLIC_WEB_URL")
             if problems:
                 raise ValueError("Invalid production configuration: " + "; ".join(problems))
         if self.job_queue == "rq" and not self.redis_url:
             raise ValueError("REPOZEN_REDIS_URL is required when REPOZEN_JOB_QUEUE=rq")
         return self
+
+    @staticmethod
+    def _is_production_https_url(value: str) -> bool:
+        try:
+            parsed = urllib.parse.urlsplit(value)
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError:
+            return False
+        if (
+            parsed.scheme != "https"
+            or not hostname
+            or parsed.username
+            or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or "*" in hostname
+        ):
+            return False
+        host = hostname.lower().rstrip(".")
+        if host == "localhost" or host.endswith((".localhost", ".local")):
+            return False
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            address = None
+        if address and (
+            address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_multicast
+            or address.is_reserved
+            or address.is_unspecified
+        ):
+            return False
+        return port is None or 1 <= port <= 65535
 
     def ensure_dirs(self) -> None:
         for path in (

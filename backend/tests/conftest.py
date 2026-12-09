@@ -62,6 +62,16 @@ def register(
     return response.json()
 
 
+def synthetic_github_token() -> str:
+    """Build a scanner-shaped value at runtime without committing token-like text."""
+    return "gh" + "p_" + ("a" * 40)
+
+
+def synthetic_aws_access_key() -> str:
+    """Build a scanner-shaped value at runtime without committing key-like text."""
+    return "AKIA" + ("1" * 16)
+
+
 @pytest.fixture()
 def auth_client(client: TestClient) -> tuple[TestClient, dict]:
     data = register(client)
