@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 from datetime import UTC, datetime
 
@@ -62,6 +63,16 @@ def create_db_engine(url: str | None = None) -> Engine:
 
 _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
+
+
+def _dispose_engine_after_fork() -> None:
+    """Replace inherited pooled connections in forked RQ workhorse processes."""
+    if _engine is not None:
+        _engine.dispose(close=False)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_dispose_engine_after_fork)
 
 
 def init_engine(url: str | None = None, force: bool = False) -> Engine:
