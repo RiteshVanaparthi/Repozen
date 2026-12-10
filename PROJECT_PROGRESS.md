@@ -104,6 +104,7 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `76746a4` — `feat(indexing): parse Poetry lockfiles` (pushed to `codex/supply-chain-gates`; Ruff, syntax compilation, focused parser runtime smoke and diff checks pass; full pytest/mypy/CI pending)
 - `233e9a0` — `feat(jobs): add audited failed-job retries` (pushed to `codex/supply-chain-gates`; backend Ruff/compile and frontend typecheck/lint/4 tests/build pass; backend API test and CI pending)
 - `9fee00f` — `fix(github): retry PR summaries idempotently` (pushed to `codex/supply-chain-gates`; Ruff, syntax, and focused runtime checks pass; full backend CI pending)
 - `8a7c353` — `fix(jobs): avoid redispatching deduplicated jobs` (pushed to `codex/supply-chain-gates`; Ruff/syntax checks pass; behavioral CI pending)
