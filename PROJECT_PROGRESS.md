@@ -96,6 +96,8 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `a371f60` — `fix(webhooks): recover interrupted signed deliveries` (pushed to `codex/supply-chain-gates`; Ruff/syntax checks pass; behavioral CI pending)
+- `f5cf5d3` — `docs(progress): record database URL redaction candidate`
 - `c90c9a0` — `fix(security): redact credentials from database URLs` (pushed to `codex/supply-chain-gates`; Ruff and focused smoke passed; full CI pending)
 - `2201173` — `fix(security): block disguised CSV formulas` (pushed to `codex/supply-chain-gates`; local checks passed, remote verification pending)
 - `a74e401` — `docs(progress): verify backend dependency lock gates` (fast-forwarded to `main`; records full run `48611577651`)
