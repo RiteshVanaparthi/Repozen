@@ -32,6 +32,29 @@ def test_production_settings_accept_secure_configuration() -> None:
 
 
 @pytest.mark.parametrize(
+    ("origins", "expected"),
+    [
+        (
+            "http://localhost:8080,http://127.0.0.1:8080",
+            ["http://localhost:8080", "http://127.0.0.1:8080"],
+        ),
+        (
+            '["http://localhost:8080", "http://127.0.0.1:8080/"]',
+            ["http://localhost:8080", "http://127.0.0.1:8080"],
+        ),
+    ],
+)
+def test_allowed_origins_environment_accepts_csv_and_json(
+    monkeypatch: pytest.MonkeyPatch, origins: str, expected: list[str]
+) -> None:
+    monkeypatch.setenv("REPOZEN_ALLOWED_ORIGINS", origins)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.allowed_origins == expected
+
+
+@pytest.mark.parametrize(
     ("overrides", "expected_message"),
     [
         (

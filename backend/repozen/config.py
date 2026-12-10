@@ -8,16 +8,17 @@ marked and rejected when REPOZEN_ENVIRONMENT=production.
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import secrets
 import sys
 import urllib.parse
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -51,7 +52,10 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 12
     session_absolute_days: int = 30
     secure_cookies: bool = False
-    allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    allowed_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
 
     # Rate limiting
     rate_limit_enabled: bool = True
@@ -121,9 +125,15 @@ class Settings(BaseSettings):
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
-            return [part.strip().rstrip("/") for part in value.split(",") if part.strip()]
+            raw = value.strip()
+            if raw.startswith("["):
+                value = json.loads(raw)
+            else:
+                value = raw.split(",")
         if isinstance(value, list):
-            return [part.rstrip("/") if isinstance(part, str) else part for part in value]
+            return [
+                part.strip().rstrip("/") if isinstance(part, str) else part for part in value
+            ]
         return value
 
     @field_validator("public_web_url")
