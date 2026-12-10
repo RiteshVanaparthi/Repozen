@@ -10,12 +10,14 @@ RUN groupadd --gid 10001 repozen \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin repozen
 
 COPY backend/pyproject.toml /app/backend/pyproject.toml
+COPY backend/requirements.lock /app/backend/requirements.lock
 COPY backend/repozen /app/backend/repozen
 COPY backend/alembic.ini /app/backend/alembic.ini
 COPY backend/alembic /app/backend/alembic
 
 WORKDIR /app/backend
-RUN pip install --upgrade pip && pip install .
+RUN pip install --require-hashes -r requirements.lock \
+    && pip install --no-deps .
 
 RUN mkdir -p /app/data/uploads /app/data/repos /app/data/tmp \
     && chown -R repozen:repozen /app

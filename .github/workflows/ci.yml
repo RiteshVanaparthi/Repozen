@@ -41,27 +41,30 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-      - name: Install backend dependencies
-        working-directory: backend
-        run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.14
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install locked backend dependencies
+        run: uv sync --project backend --locked --all-extras
       - name: Audit backend dependencies
         run: |
           python -m pip install pip-audit==2.10.1
-          pip-audit --local --progress-spinner off
+          pip-audit --require-hashes --progress-spinner off -r backend/requirements-dev.lock
       - name: Lint with Ruff
-        run: ruff check backend
+        run: uv run --project backend --locked --all-extras ruff check backend
       - name: Typecheck with mypy
-        run: mypy backend/repozen
+        run: uv run --project backend --locked --all-extras mypy backend/repozen
       - name: Run Alembic migrations against PostgreSQL
         working-directory: backend
         env:
           REPOZEN_ENVIRONMENT: test
           REPOZEN_DATABASE_URL: postgresql+psycopg://repozen:repozen_ci_password@localhost:5432/repozen_ci
-        run: alembic upgrade head
+        run: uv run --project backend --locked --all-extras alembic upgrade head
       - name: Run pytest suite with coverage
         working-directory: backend
-        run: pytest --cov=repozen --cov-report=term-missing --cov-fail-under=70
+        run: uv run --project backend --locked --all-extras pytest --cov=repozen --cov-report=term-missing --cov-fail-under=70
 
   frontend:
     runs-on: ubuntu-latest
