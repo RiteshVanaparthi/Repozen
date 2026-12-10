@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Release 1 / 1.5 implementation and production-readiness follow-up are complete and pushed; GitHub Actions run `48359269334` passed.
+**Status:** Release 1 / 1.5 implementation is pushed. A fresh production-readiness audit began on 2026-12-10 at `4fc1e93`; follow-up work is active. The latest baseline workflow (`48359977322`) passed, but the audit identified several unverified production gates below.
 
 ## Phase Summary
 
@@ -16,6 +16,8 @@
 | **Final Polish & Smoke** | W3C `traceparent` / `X-Trace-ID` correlation, Dependency Introduction Graph UI panel, live Uvicorn HTTP smoke check | **Completed** | 48 backend tests (72.41% coverage), 4 frontend tests, live HTTP checks passing |
 | **Security & Deployment Hardening** | Cross-workspace GitHub webhook routing, GitHub API SSRF controls, migration startup ordering, CSP headers, frontend module cleanup and bundle splitting | **Completed** | `a80286b` — 52 backend tests (72.43% coverage), 4 frontend tests, live HTTP smoke passing |
 | **Production Readiness Follow-up** | GitHub redirect validation, strict production settings, loopback-only Compose ports, private backups, request ID bounds, CI secret-scan cleanup and pinned Actions | **Completed** | `1dbe684` — 65 backend tests (72.70% coverage), 4 frontend tests; run `48359269334` passed all jobs and image builds |
+| **Production Readiness Audit (2026-12-10)** | Independent branch/remote check, documentation review, baseline test runs, feature inventory and prioritized findings | **Completed** | Starting SHA `4fc1e93`; remote matched; latest baseline CI `48359977322` passed. Details and evidence: [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) |
+| **Production Readiness Continuation** | Close browser E2E, security/supply-chain, AI privacy, operations/recovery and product gaps from the audit | **In progress** | No completion claim until each gate has implementation and verification evidence. |
 
 ## Completed Work
 - **Phase 0 & 1:** Fixed all `ruff`, `mypy`, and runtime bugs (`Finding.path` crash in `api/findings.py` and `services/ai.py`, unfiltered `total` in `api/repositories.py`, hardcoded `fixed_findings=0` in `scanners/pipeline.py`). Generated `backend/alembic/versions/30f776f4c5e7_initial_schema.py` + `test_migrations.py`. Created core docs & ADRs.
@@ -29,7 +31,12 @@
 - **Production Readiness Follow-up:** GitHub archive redirects are now validated before the redirected request, bounded to five hops, restricted to HTTPS GitHub hosts, and stripped of credentials; production GitHub API URLs require HTTPS. Production startup now rejects short/reused encryption keys, weak PostgreSQL URL passwords, HTTP/private web origins, and CORS lists that omit the public URL. Compose publishes API/web ports on loopback, hides `/metrics` from the public web proxy, and runs migrations once through the migration service. Backup scripts use restrictive file permissions and Compose container credentials. Request/trace IDs are bounded and security headers remain on rejected requests. CI actions are pinned to immutable SHAs, scanner-shaped test values are built at runtime, and CI now builds the worker image as well.
 
 ## Pending Tasks
-- None for Release 1 / 1.5. Optional future enhancements (Release 2+) remain documented in the blueprint roadmap.
+- Make the Playwright journey deterministic, exercise indexing/scanning/triage/reports/workspace isolation, and run it in CI with failure artifacts.
+- Add bounded dependency, first-party SAST, and container CVE checks; generate SBOMs; choose and enforce a reproducible backend dependency lock strategy.
+- Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
+- Prove the backup/restore path in a Docker-capable environment and document measured RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
+- Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
+- Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
 
 ## Known Issues & Limitations
 - External scanner binaries (`gitleaks`, `semgrep`) are optional in bare-metal local dev; when absent outside `worker.Dockerfile`, Repozen transparently falls back to built-in rulesets and records a `degraded` warning.
@@ -50,9 +57,15 @@
   - Docker image builds and live container checks: not run locally; no active Docker daemon is available.
   - Remote GitHub Actions for `1dbe684`: run `48359269334` passed backend (including PostgreSQL migrations/tests), frontend, Gitleaks, Compose validation, and API/worker/web image builds.
 
+- **Production Readiness Audit baseline (2026-12-10, `4fc1e93`):**
+  - `ruff check backend`, `mypy backend/repozen`, 65 backend tests with 72.70% coverage, frontend typecheck/lint/4 Vitest tests/build, and `docker compose config -q` passed.
+  - Playwright is absent from the frontend dependency tree; the existing browser spec conditionally skips ZIP upload and CI does not execute it.
+  - The local Docker daemon is unavailable, so container startup and restore drill remain unverified locally. See [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) for finding register, exact baseline details, and limitations.
+
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `4fc1e93` — `docs(progress): record security and deployment hardening verification` (audit baseline; remote matched at audit start)
 - `1dbe684` — `feat(security,infra,ci): harden production deployment` (pushed; remote CI passed)
 - `a80286b` — `feat(security,infra,web): harden GitHub webhook routing and startup`
 - `28a1660` — `feat(infra,ci,docs,e2e): add Dockerfiles, Compose, CI workflow, backup scripts, E2E tests & production docs`

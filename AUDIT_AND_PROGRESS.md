@@ -1,0 +1,70 @@
+# Repozen Audit & Production Progress
+
+Audit started **2026-12-10** against the existing `main` branch.
+
+## Baseline and repository state
+
+- Starting commit: `4fc1e93fa41e5e356a46b59333d83b28a4729bd4` (`docs: record production hardening verification`).
+- Remote: `https://github.com/RiteshVanaparthi/Repozen`; after `git fetch origin`, local `main` and `origin/main` resolved to the same SHA.
+- Working tree at audit start: clean tracked files; one pre-existing untracked user directory `.kilo/`, preserved.
+- Tags: none.
+- Most recent workflow at the starting SHA: [run 48359977322](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48359977322), passed; production code workflow [run 48359269334](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48359269334), passed.
+- The 10-page `Repozen_Audit_and_Production_Roadmap.pdf` snapshot identifies the same starting SHA. All pages were text-extracted and rendered for visual review. Its own scope note says it does not establish live branch identity or executed tests; those claims were independently checked here.
+
+## Feature inventory
+
+| Capability | Audit status | Evidence / next verification |
+|---|---|---|
+| Authentication, sessions, workspace RBAC | Implemented; broad negative tests exist | `backend/repozen/api/`, `services/access.py`, `backend/tests/test_auth.py`, `test_rbac_isolation.py`; build endpoint/resource matrix to find untested objects. |
+| ZIP and GitHub ingestion | Implemented; archive and URL checks exist | `backend/repozen/ingestion/archive.py`, `integrations/github.py`, `test_ingestion_security.py`; add broader generated/adversarial corpus. |
+| Indexing and code explorer | Implemented; scale behavior unverified | `backend/repozen/indexing/`, repository detail UI; no large-repository benchmark or resumable-index proof. |
+| Dependency analysis | Partial | npm v1-v3, Python, Maven/Gradle, Go, Cargo; Yarn, pnpm, Poetry limitations documented. No backend lockfile or reproducible resolution. |
+| Secrets/SAST/OSV | Partial/degraded by design | External Gitleaks/Semgrep plus builtin fallback; scanner provenance exists, but repo-wide coverage and fallback parity need review. |
+| Findings and reports | Implemented; hostile-output coverage unverified | JSON/CSV/SARIF/HTML/PDF exports exist; expand hostile markup/CSV formula and SARIF schema validation. |
+| AI privacy and citations | Partial; prompt-injection behavior unverified | `backend/repozen/services/ai.py` has redaction, evidence retrieval, preview, disclosure gates and an untrusted-content system prompt. No adversarial injection regression suite verifies provider-bound payload behavior across all AI paths. |
+| GitHub webhooks/PR summaries | Partial | HMAC, delivery deduplication and cross-workspace routing exist; retries/dead-letter behavior and comment idempotency remain unverified. |
+| Operations and recovery | Partial | Compose, migrations and backup/restore scripts exist; no successful end-to-end restore drill, documented RPO/RTO, or worker drain/retry proof. Docker daemon is unavailable on this workstation. |
+| Email/password reset/invitation delivery | Absent as a production integration | `PROJECT_PROGRESS.md` and README describe development-only token/link exposure; no mail provider or delivery lifecycle. |
+| Browser E2E | Incomplete | The existing spec checks registration and health and only uploads if an optional env var exists. It does not verify indexing/scanning/triage/reporting/isolation and CI does not execute Playwright. |
+| CI supply-chain checks | Incomplete | CI runs Gitleaks, tests/builds, Compose validation and image builds; no dependency audit, Repozen self-SAST, image CVE gate or SBOM artifact. Backend dependency ranges float; `apps/web/package-lock.json` locks the frontend. |
+
+## Prioritized finding register
+
+| ID | Severity | Evidence | Impact | Remediation / regression evidence | Status |
+|---|---|---|---|---|---|
+| F-01 | High | `apps/web/e2e/critical-journey.spec.ts:1-31`; `.github/workflows/ci.yml:1-104`; `apps/web/package.json` has no Playwright dependency | The critical journey is neither a meaningful end-to-end check nor a CI gate; the optional ZIP path can silently reduce the test to a registration/health smoke. | Make the test deterministically upload the sample fixture and verify indexing, explorer, scan, triage, report export and tenant isolation. Add a dedicated CI job, readiness checks and failure artifacts. | Open |
+| F-02 | High | `.github/workflows/ci.yml:80-104`; `backend/pyproject.toml:10-44`; `infra/docker/worker.Dockerfile:14,32` | No dependency audit, first-party Semgrep job, container vulnerability gate or SBOM; backend dependencies and Semgrep install can drift between builds. | Add bounded dependency/SAST/image checks, SBOM artifact generation and a deliberate dependency lock strategy; record expiring exceptions rather than ignoring results. | Open |
+| F-03 | Critical verification gap | `backend/repozen/services/ai.py:362-400`; AI behavior tests in `backend/tests/test_reports_ai_github.py` | A prompt instruction is present, but malicious repository instructions, secret extraction attempts and provider-bound data minimization are not systematically tested across answer/explain/fix/summary paths. | Add adversarial fixture tests asserting authorization scope, redaction of realistic credential/PII patterns, system/user role separation, no tools, no raw logging, and advisory-only diff behavior. Assess limits of mock-provider tests explicitly. | Open |
+| F-04 | High | `infra/scripts/backup.sh`, `infra/scripts/restore.sh`; `docs/DEPLOYMENT.md` | Backup and restore are scripted but not proven together against a disposable deployment; recovery time/data integrity are unknown. | Execute a clean Compose restore drill in Docker-enabled CI/runner or staging; assert DB reads and repository file hashes after restore; document RPO/RTO. | Blocked on Docker-capable drill environment |
+| F-05 | Medium | `docs/ARCHITECTURE.md:12` said `apps/api`; actual API is `backend/repozen/main.py`. `docs/TEST_PLAN.md:17-20` claimed dependency checks that CI does not run. | Operators and reviewers could follow inaccurate architecture and quality-gate descriptions. | Corrected architecture path and documented which security gates are current vs pending; verify these claims as CI gates are implemented. | Resolved for current-state accuracy; recheck with each CI change |
+| F-06 | Medium | `backend/repozen/api/integrations.py` webhook handler and `backend/jobs/` | Delivery dedup exists, but transient GitHub failures, retry/backoff, dead letters and comment idempotency are not verified. | Add bounded retry/job failure visibility and tests only after job lifecycle behavior is mapped. | Open |
+| F-07 | Medium | `backend/repozen/indexing/dependencies.py`; README known limitations | Unsupported lockfiles are warned about; dependency coverage remains incomplete for pnpm, Yarn, and Poetry. | Prioritize support with real lockfile fixtures, platform markers and transitive path tests after CI/reliability gates. | Open |
+
+## Baseline commands and results
+
+Executed on the starting checkout (Windows, Python 3.12.14, Node project dependencies already present):
+
+- `ruff check backend` — passed.
+- `mypy backend/repozen` — passed, 58 source files.
+- `pytest backend/tests --cov=repozen --cov-report=term --cov-fail-under=70` — **65 passed**, **72.70% coverage**.
+- In `apps/web`: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` — passed; 4 Vitest tests. Vitest prints a Recharts zero-dimension warning in jsdom.
+- `docker compose config -q` — passed.
+- `npm ls @playwright/test --depth=0` — failed with empty dependency tree; the existing Playwright config/spec cannot run from this checkout without adding the package.
+- Docker image build/start and backup/restore drill — not run locally because no Docker daemon or WSL distro is available. CI built images at the two recorded successful runs, but that did not exercise deployment or restore.
+
+## Phases
+
+| Phase | Status | Evidence |
+|---|---|---|
+| 0 — Baseline audit and reproducibility | Complete | Starting SHA, fetched remote comparison, current CI status, PDF review, feature inventory, finding register and baseline checks recorded above. |
+| 1 — Security and privacy verification | In progress | AI injection/data-egress coverage, resource-level RBAC matrix, webhook reliability and hostile exports remain open. |
+| 2 — CI, supply chain and release | In progress | First priority: make Playwright meaningful and run it in CI. Dependency/security scans, SBOM and reproducible backend dependencies remain. |
+| 3 — Reliability and operations | Pending | Restore drill needs Docker-capable execution; queue retry/drain, quotas, alerts and RPO/RTO need verification. |
+| 4 — Scanner and indexing quality | Pending | Provenance, degraded-mode UX, ecosystem coverage, parser resource limits and benchmarks need continued review. |
+| 5 — Product workflows | Pending | Production email provider and remaining workflow completeness. |
+| 6 — Advanced features | Deferred | Do not expand until core gates above pass. |
+
+## Change and verification log
+
+- 2026-12-10: Baseline audit recorded. No product code changed in this milestone. Starting tree preserved, including `.kilo/`.
+- 2026-12-10: Updated `PROJECT_PROGRESS.md` with the audit findings and pending gates, corrected the stale API path in `docs/ARCHITECTURE.md`, and made `docs/TEST_PLAN.md` accurately describe existing vs planned CI security checks.

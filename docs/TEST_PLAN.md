@@ -17,4 +17,4 @@
 ## 4. CI Quality Gates
 - Backend: `ruff check`, `mypy`, `pytest` (with coverage & PostgreSQL/Redis integration checks).
 - Frontend: `eslint`, `tsc --noEmit`, `vitest run`, `vite build`.
-- Security: Secret scanning & dependency checks, container build verification.
+- Security: Secret scanning is currently enforced in CI; dependency audit, first-party SAST, container vulnerability checks, and SBOM publication are production-readiness follow-up gates. Container image builds are currently verified in CI.

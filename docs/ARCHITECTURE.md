@@ -9,7 +9,7 @@ Browser (React + TypeScript + Vite + Tailwind + TanStack Query)
    |
    | HTTPS / JSON (HTTP-only session cookie + X-CSRF-Token)
    v
-FastAPI API (apps/api -> backend/repozen/main.py)
+FastAPI API (backend/repozen/main.py)
    |-- Auth, Workspaces, RBAC, Audit, Notifications
    |-- Explorer, Findings, Reports, AI, GitHub Webhooks
    |
