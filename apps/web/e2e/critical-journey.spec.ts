@@ -21,7 +21,7 @@ test("critical journey: index, scan, triage, inspect AI payload, export, and iso
   await expect(page.getByText("Workspace Overview")).toBeVisible();
 
   await page.getByRole("link", { name: "Repositories", exact: true }).click();
-  await page.getByRole("button", { name: /Add repository/i }).click();
+  await page.getByRole("button", { name: "Add repository", exact: true }).first().click();
   await page.locator('input[type="file"]').setInputFiles(zipFixture!);
   await page.getByPlaceholder("my-service").fill("E2E Sample");
   await page.getByRole("button", { name: /Connect & Index/i }).click();
