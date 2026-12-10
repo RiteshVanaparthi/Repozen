@@ -437,6 +437,7 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
     )
     assert recovered.status_code == 202, recovered.text
     assert recovered.json()["queued"] is True
+    assert len(queued_jobs) == 1  # Reuses the active job without dispatching it twice.
     with session_scope() as db:
         recovered_event = db.scalar(
             select(WebhookEvent).where(WebhookEvent.delivery_id == "deliv-retry")

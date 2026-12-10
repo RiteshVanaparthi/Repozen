@@ -74,6 +74,7 @@
 - **GitHub webhook retry recovery (2026-12-11, branch candidate):**
   - Delivery IDs are no longer silently truncated to fit the database column. Oversized IDs are rejected, and reusing an ID with a different payload or event header returns a conflict.
   - A same-payload retry can resume a delivery persisted as `received` if the previous request crashed before finishing. Already handled deliveries remain deduplicated.
+  - Queue deduplication now reports whether it reused a queued/running job; only newly created jobs are dispatched, avoiding duplicate worker deliveries when a webhook retry resumes an active job.
   - Added regressions for interrupted delivery recovery, completed replay, changed event header, and oversized delivery ID. Ruff and Python syntax compilation pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
 
 - **Browser E2E and frontend dependency hardening (verified milestone):**

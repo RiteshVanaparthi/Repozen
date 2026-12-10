@@ -49,7 +49,7 @@ def create_job(
     created_by_id: str | None = None,
     message: str = "Queued",
     dedupe: bool = True,
-) -> Job:
+) -> tuple[Job, bool]:
     if dedupe and repository_id:
         existing = db.scalar(
             select(Job)
@@ -61,7 +61,7 @@ def create_job(
             .order_by(Job.created_at.desc())
         )
         if existing:
-            return existing
+            return existing, False
     job = Job(
         type=job_type,
         payload=payload,
@@ -73,7 +73,7 @@ def create_job(
     )
     db.add(job)
     db.flush()
-    return job
+    return job, True
 
 
 def dispatch_job(job_id: str) -> None:
@@ -126,7 +126,7 @@ def enqueue_job(
     message: str = "Queued",
     dedupe: bool = True,
 ) -> Job:
-    job = create_job(
+    job, created = create_job(
         db,
         job_type=job_type,
         payload=payload,
@@ -137,7 +137,8 @@ def enqueue_job(
         dedupe=dedupe,
     )
     db.commit()
-    dispatch_job(job.id)
+    if created:
+        dispatch_job(job.id)
     return job
 
 
