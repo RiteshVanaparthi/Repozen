@@ -75,7 +75,8 @@
   - Delivery IDs are no longer silently truncated to fit the database column. Oversized IDs are rejected, and reusing an ID with a different payload or event header returns a conflict.
   - A same-payload retry can resume a delivery persisted as `received` if the previous request crashed before finishing. Already handled deliveries remain deduplicated.
   - Queue deduplication now reports whether it reused a queued/running job; only newly created jobs are dispatched, avoiding duplicate worker deliveries when a webhook retry resumes an active job.
-  - Added regressions for interrupted delivery recovery, completed replay, changed event header, and oversized delivery ID. Ruff and Python syntax compilation pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
+  - PR summaries now use a token-keyed HMAC marker and update an existing Repozen comment, retry transport/transient HTTP failures up to three attempts, and expose posted/skipped/failed status in the indexing job result.
+  - Added regressions for interrupted delivery recovery, completed replay, changed event header, oversized delivery ID, comment update after an ambiguous create timeout, transient HTTP retries, and summary failure visibility. Ruff, Python syntax compilation, and focused runtime checks pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
 
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.

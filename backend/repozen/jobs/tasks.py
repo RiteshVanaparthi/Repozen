@@ -12,7 +12,7 @@ logger = get_logger("repozen.jobs")
 
 def _maybe_post_pr_summary(
     db, repository_id: str, pr_number: int, scan_result: dict
-) -> None:
+) -> dict[str, str | int]:
     from sqlalchemy import select
 
     from repozen.config import get_settings
@@ -22,7 +22,7 @@ def _maybe_post_pr_summary(
 
     repository = db.get(Repository, repository_id)
     if repository is None or repository.provider != "github":
-        return
+        return {"status": "skipped", "reason": "repository_unavailable"}
     integration = db.scalar(
         select(Integration).where(
             Integration.workspace_id == repository.workspace_id,
@@ -30,10 +30,10 @@ def _maybe_post_pr_summary(
         )
     )
     if not integration or not integration.post_pr_summary:
-        return
+        return {"status": "skipped", "reason": "summary_disabled"}
     token = decrypt_secret(integration.token_encrypted) or get_settings().github_token
     if not token:
-        return
+        return {"status": "skipped", "reason": "github_token_unavailable"}
     by_sev = scan_result.get("by_severity") or {}
     new_findings = int(scan_result.get("new_findings", 0))
     lines = [
@@ -53,9 +53,13 @@ def _maybe_post_pr_summary(
         "Secrets are never included in pull-request comments._",
     ]
     try:
-        post_pull_request_comment(repository.full_name, pr_number, "\n".join(lines), token)
+        comment = post_pull_request_comment(
+            repository.full_name, pr_number, "\n".join(lines), token
+        )
     except GitHubError as exc:
         logger.warning("Failed to post PR summary comment: %s", exc.message)
+        return {"status": "failed", "error": exc.message}
+    return {"status": "posted", "comment_id": str(comment.get("id") or "")}
 
 
 def _scan_after_index(
@@ -129,9 +133,10 @@ def execute_job(job_id: str) -> None:
                     result = {**result, "scan": scan_result}
                     pr_number = job.payload.get("pr_number")
                     if trigger == "pull_request" and pr_number:
-                        _maybe_post_pr_summary(
+                        summary_status = _maybe_post_pr_summary(
                             db, job.payload["repository_id"], int(pr_number), scan_result
                         )
+                        result = {**result, "pr_summary": summary_status}
             elif job.type == "run_scan":
                 from repozen.scanners.pipeline import run_scan
 

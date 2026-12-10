@@ -6,10 +6,13 @@ with credentials. No repository code, hooks or submodules are executed.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import ipaddress
 import re
 import socket
 import tempfile
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -367,25 +370,98 @@ def fetch_repository_archive(
 def post_pull_request_comment(
     full_name: str, pr_number: int, body: str, token: str | None
 ) -> dict[str, Any]:
-    """Post a redacted scan summary comment to a GitHub pull request."""
+    """Create or update Repozen's redacted summary comment with bounded retries."""
     auth_token = token or configured_token()
     if not auth_token:
         raise GitHubError(GITHUB_NOT_CONFIGURED, 400)
     owner, name = validate_full_name(full_name)
-    safe_body = redact_text(body, max_length=60_000)
-    try:
-        with _client() as client:
-            response = client.post(
-                f"/repos/{owner}/{name}/issues/{int(pr_number)}/comments",
-                headers=_headers(auth_token),
-                json={"body": safe_body},
+    comments_url = f"/repos/{owner}/{name}/issues/{int(pr_number)}/comments"
+    repository_comments_url = f"/repos/{owner}/{name}/issues/comments"
+    comment_id_url = f"/repos/{owner}/{name}/issues/comments/"
+    marker_hash = hmac.new(
+        auth_token.encode(),
+        f"{owner}/{name}#{int(pr_number)}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    marker = f"<!-- repozen-pr-summary:{marker_hash} -->"
+    safe_body = f"{redact_text(body, max_length=60_000).rstrip()}\n\n{marker}"
+
+    for attempt in range(3):
+        response: httpx.Response | None = None
+        try:
+            with _client() as client:
+                existing_id: int | None = None
+                lookup = client.get(
+                    repository_comments_url,
+                    headers=_headers(auth_token),
+                    params={"per_page": 100, "sort": "created", "direction": "desc"},
+                )
+                if lookup.status_code >= 400:
+                    response = lookup
+                else:
+                    try:
+                        comments = lookup.json()
+                    except ValueError as exc:
+                        raise GitHubError(
+                            "GitHub returned an invalid pull request comment list", 502
+                        ) from exc
+                    if not isinstance(comments, list):
+                        raise GitHubError(
+                            "GitHub returned an invalid pull request comment list", 502
+                        )
+                    for comment in comments:
+                        if (
+                            isinstance(comment, dict)
+                            and marker in str(comment.get("body") or "")
+                            and str(comment.get("issue_url") or "")
+                            .casefold()
+                            .endswith(f"/repos/{owner}/{name}/issues/{int(pr_number)}".casefold())
+                            and isinstance(comment.get("id"), int)
+                        ):
+                            existing_id = comment["id"]
+                            break
+                    if existing_id is None:
+                        response = client.post(
+                            comments_url,
+                            headers=_headers(auth_token),
+                            json={"body": safe_body},
+                        )
+                    else:
+                        response = client.patch(
+                            f"{comment_id_url}{existing_id}",
+                            headers=_headers(auth_token),
+                            json={"body": safe_body},
+                        )
+        except httpx.HTTPError as exc:
+            if attempt < 2:
+                time.sleep(0.5 * (2**attempt))
+                continue
+            raise GitHubError(f"Could not reach GitHub: {exc}", 502) from exc
+
+        if response is None:
+            raise GitHubError("GitHub did not return a comment response", 502)
+        if response.status_code >= 400:
+            retryable = response.status_code in {408, 429, 500, 502, 503, 504} or (
+                response.status_code == 403
+                and response.headers.get("X-RateLimit-Remaining") == "0"
             )
-    except httpx.HTTPError as exc:
-        raise GitHubError(f"Could not reach GitHub: {exc}", 502) from exc
-    if response.status_code >= 400:
-        _handle_error(response)
-    data = response.json()
-    return {"id": data.get("id"), "html_url": data.get("html_url")}
+            if retryable and attempt < 2:
+                try:
+                    delay = min(5.0, max(0.0, float(response.headers.get("Retry-After", ""))))
+                except ValueError:
+                    delay = 0.5 * (2**attempt)
+                time.sleep(delay)
+                continue
+            _handle_error(response)
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise GitHubError(
+                "GitHub returned an invalid pull request comment response", 502
+            ) from exc
+        return {"id": data.get("id"), "html_url": data.get("html_url")}
+
+    raise GitHubError("GitHub comment retries exhausted", 502)
 
 
 def verify_webhook_signature(secret: str, body: bytes, signature_header: str | None) -> bool:
