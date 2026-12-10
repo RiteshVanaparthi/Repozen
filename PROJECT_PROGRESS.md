@@ -70,16 +70,18 @@
   - Fixed the settings boundary with `NoDecode`, retained CSV support, added JSON-array support and configuration regression tests. Added a hostile README prompt-injection fixture and provider-preview assertions for all AI routes. The RQ worker now disposes inherited SQLAlchemy pools after fork; the regression test verifies pool replacement, parent connection safety and a fresh child connection.
   - Final run [48597887756](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48597887756) passed all four jobs. Backend Ruff, mypy and PostgreSQL migrations passed; **68 backend tests passed at 73.07% coverage**. Frontend typecheck/lint/Vitest/build, Gitleaks, Compose config, all three image builds and the full Playwright critical journey passed (**1 browser test passed**). The local machine still lacks usable Python and Docker runtimes, so backend and browser verification ran on GitHub Actions.
 
-- **Supply-chain gates (implementation awaiting remote CI):**
+- **Supply-chain gates (verified and pushed):**
   - Added `.dockerignore` exclusions for Git/workstation metadata, environment files, local credentials, dependencies, caches, test output, and runtime data.
   - Pinned the worker's Semgrep CLI to `1.189.0`; upgraded Gitleaks to `8.30.1` and verify the downloaded amd64/arm64 archive against the release SHA-256 before extraction.
   - Added a pinned `pip-audit` backend check, a first-party Semgrep gate using Repozen's bundled local rules, Trivy image scans for fixable HIGH/CRITICAL OS and library vulnerabilities, and 14-day CycloneDX SBOM artifacts for all three images.
-  - The first candidate CI audit found seven advisories in `cryptography 46.0.7`; raised the project minimum to `50.0.0` and await a full rerun to confirm the fix.
+  - The first candidate CI audit found seven advisories in `cryptography 46.0.7`; raised the project minimum to `50.0.0`. The complete rerun [48606809844](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48606809844) passed all four jobs, including backend audit/tests/migrations, frontend audit/tests/build, Gitleaks, Semgrep, all three image scans, SBOM artifact upload and browser E2E.
   - Backend dependency ranges still resolve dynamically; a committed lockfile and locked CI/Docker installs remain open until the lock can be generated and reviewed with a functioning Python toolchain.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `801810b` — `fix(deps): require patched cryptography release` (pushed to `main`; full run `48606809844` passed)
+- `dd28df2` — `ci(security): audit dependencies and scan production images` (included in `801810b`; full run `48606809844` passed)
 - `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)
 - `9b5e3a5` — `test(e2e): disambiguate repository creation action` (pushed; followed by full E2E verification)
 - `d3928e8` — `test(e2e): use exact repository navigation label` (pushed; typecheck passed)
