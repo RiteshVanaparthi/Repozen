@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from repozen.demo import seed_demo_workspace
 from repozen.jobs.queue import wait_for_job
-from repozen.models import Job
+from repozen.models import Job, Repository, Scan
 from repozen.services.notifications import notify_workspace
 
 API = "/api/v1"
@@ -92,6 +92,81 @@ def test_workspace_crud_settings_audit_and_notifications(client: TestClient) -> 
         ).status_code
         == 200
     )
+
+
+def test_failed_job_retry_preserves_original_and_audits_new_job(
+    client: TestClient, monkeypatch
+) -> None:
+    reg = register(client, email="retry-owner@example.com", name="Retry Owner")
+    ws = workspace_id(reg)
+    headers = csrf_headers(client)
+    from repozen.db import session_scope
+
+    with session_scope() as db:
+        repository = Repository(
+            workspace_id=ws,
+            provider="upload",
+            owner="",
+            name="retry-fixture",
+            full_name="local/retry-fixture",
+            visibility="private",
+        )
+        db.add(repository)
+        db.flush()
+        scan = Scan(
+            workspace_id=ws,
+            repository_id=repository.id,
+            commit_sha="a" * 40,
+            trigger="manual",
+            status="failed",
+            scanners=["dependency"],
+            stats={},
+        )
+        db.add(scan)
+        db.flush()
+        scan_id = scan.id
+        failed = Job(
+            workspace_id=ws,
+            type="run_scan",
+            repository_id=repository.id,
+            status="failed",
+            payload={"scan_id": scan_id},
+            message="Failed",
+            error="Temporary scanner failure",
+        )
+        db.add(failed)
+        db.commit()
+        failed_id = failed.id
+
+    dispatches: list[str] = []
+    monkeypatch.setattr("repozen.jobs.queue.dispatch_job", lambda job_id: dispatches.append(job_id))
+    response = client.post(f"{API}/jobs/{failed_id}/retry", headers=headers)
+
+    assert response.status_code == 202, response.text
+    retry = response.json()
+    assert retry["retry_of"] == failed_id
+    assert retry["id"] != failed_id
+    assert retry["status"] == "queued"
+    assert dispatches == [retry["id"]]
+    with session_scope() as db:
+        original = db.get(Job, failed_id)
+        retried = db.get(Job, retry["id"])
+        assert original is not None and original.status == "failed"
+        assert retried is not None and retried.payload["scan_id"] != scan_id
+        original_scan = db.get(Scan, scan_id)
+        retry_scan = db.get(Scan, retried.payload["scan_id"])
+        assert original_scan is not None and original_scan.status == "failed"
+        assert retry_scan is not None and retry_scan.status == "queued"
+
+    audit = client.get(f"{API}/workspaces/{ws}/audit-logs")
+    assert audit.status_code == 200
+    assert any(
+        entry["action"] == "job.retry_requested" and entry["target_id"] == failed_id
+        for entry in audit.json()["items"]
+    )
+
+    retry_again = client.post(f"{API}/jobs/{retry['id']}/retry", headers=headers)
+    assert retry_again.status_code == 409
 
 
 def test_github_integration_connect_update_disconnect(

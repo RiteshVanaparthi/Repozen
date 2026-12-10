@@ -31,7 +31,7 @@ All endpoints are versioned under `/api/v1`. Interactive OpenAPI docs are availa
 ## Scans, Jobs & Metrics
 - `POST/GET /api/v1/repositories/{id}/scans`, `GET /api/v1/repositories/{id}/scans/compare?base=...&head=...`
 - `GET /api/v1/scans/{id}`, `POST /api/v1/scans/{id}/cancel`
-- `GET /api/v1/workspaces/{id}/trends`, `GET /api/v1/workspaces/{id}/jobs`, `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/cancel`
+- `GET /api/v1/workspaces/{id}/trends`, `GET /api/v1/workspaces/{id}/jobs`, `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/cancel`, `POST /api/v1/jobs/{id}/retry` (developer role; creates a new audited job from a failed retryable job)
 - `GET /healthz`, `GET /readyz`, `GET /metrics`
 
 ## Findings, Exports & Reports

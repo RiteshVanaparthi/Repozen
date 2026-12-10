@@ -33,8 +33,8 @@
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
 - Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and HTML/SARIF hostile-output coverage. CSV formula injection cases now have regression coverage.
-- Run the new disposable CI backup/restore drill, record its measured round-trip time, and document deployment-specific RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
-- Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
+- Run the new disposable CI backup/restore drill, record its measured round-trip time, and document deployment-specific RPO/RTO; verify worker process retries and cancellation/drain.
+- Evaluate durable dead-letter retention, remaining webhook failure paths, and missing production email delivery.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
 
 ## Known Issues & Limitations
@@ -76,6 +76,7 @@
   - A same-payload retry can resume a delivery persisted as `received` if the previous request crashed before finishing. Already handled deliveries remain deduplicated.
   - Queue deduplication now reports whether it reused a queued/running job; only newly created jobs are dispatched, avoiding duplicate worker deliveries when a webhook retry resumes an active job.
   - PR summaries now use a token-keyed HMAC marker and update an existing Repozen comment, retry transport/transient HTTP failures up to three attempts, and expose posted/skipped/failed status in the indexing job result.
+  - Failed `index_repository` and `run_scan` jobs can be retried by developers from the dashboard. A retry creates a new auditable job; failed scans receive a fresh queued Scan record, and repository/workspace scope is checked before dispatch.
   - Added regressions for interrupted delivery recovery, completed replay, changed event header, oversized delivery ID, comment update after an ambiguous create timeout, transient HTTP retries, and summary failure visibility. Ruff, Python syntax compilation, and focused runtime checks pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
 
 - **Browser E2E and frontend dependency hardening (verified milestone):**
