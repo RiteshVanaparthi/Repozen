@@ -32,7 +32,7 @@
 
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
-- Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
+- Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and HTML/SARIF hostile-output coverage. CSV formula injection cases now have regression coverage.
 - Run the new disposable CI backup/restore drill, record its measured round-trip time, and document deployment-specific RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
 - Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
@@ -61,6 +61,11 @@
   - Playwright is absent from the frontend dependency tree; the existing browser spec conditionally skips ZIP upload and CI does not execute it.
   - The local Docker daemon is unavailable, so container startup and restore drill remain unverified locally. See [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) for finding register, exact baseline details, and limitations.
 
+- **CSV export security regression (2026-12-11, branch candidate):**
+  - Fixed spreadsheet formula injection bypasses where leading NULs were removed after prefix inspection and leading Unicode whitespace/BOMs could disguise formula markers.
+  - Added CSV tests for `=`, `+`, `-`, `@`, whitespace/linebreak prefixes, BOMs, NULs, and ordinary text.
+  - Verified with the locked Python 3.12 toolchain: `ruff check backend` passed, `mypy backend/repozen` passed (58 files), and **70 backend tests passed at 73.23% coverage**. GitHub verification and promotion to `main` remain pending.
+
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
   - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.
@@ -81,6 +86,7 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- CSV export formula-injection hardening and regression tests — locally verified (70 tests, 73.23% coverage); not yet committed or pushed.
 - `a74e401` — `docs(progress): verify backend dependency lock gates` (fast-forwarded to `main`; records full run `48611577651`)
 - `f746649` — `fix(ci): run backend checks from project directory` (fast-forwarded to `main`; full CI run `48611577651` passed)
 - `5fb3994` — `build(deps): lock backend dependencies and image installs` (fast-forwarded to `main`; full CI run `48611577651` passed)

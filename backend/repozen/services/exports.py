@@ -17,10 +17,19 @@ MAX_PDF_FINDINGS = 400
 
 def _cell(value: Any) -> str:
     text = "" if value is None else str(value)
-    # Mitigate spreadsheet formula injection.
-    if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+    # Remove NULs before inspecting the prefix: otherwise a leading NUL can
+    # hide a formula marker that becomes the first character in the CSV cell.
+    text = text.replace("\x00", "")
+    # Spreadsheet applications may ignore whitespace, line breaks, or a BOM
+    # before a formula marker. Quote both direct and disguised prefixes.
+    formula_probe = text.lstrip()
+    while formula_probe.startswith("\ufeff"):
+        formula_probe = formula_probe[1:].lstrip()
+    if text.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) or formula_probe.startswith(
+        ("=", "+", "-", "@")
+    ):
         text = "'" + text
-    return text.replace("\x00", "")
+    return text
 
 
 def finding_rows(findings: list, repository_names: dict[str, str]) -> list[dict[str, Any]]:
