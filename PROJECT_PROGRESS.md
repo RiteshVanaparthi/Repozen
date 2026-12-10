@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Release 1 / 1.5 implementation is pushed. A production-readiness continuation is active. The latest full CI run ([48597887756](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48597887756)) passed frontend, backend, security/container and Compose-backed browser E2E; supply-chain, recovery, scanner and product gaps remain below.
+**Status:** Release 1 / 1.5 implementation and verified backend dependency lock are pushed on the production-readiness branch. The latest full CI run ([48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651)) passed frontend, backend, security/container and Compose-backed browser E2E; recovery, scanner and product gaps remain below.
 
 ## Phase Summary
 
@@ -32,7 +32,6 @@
 
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
-- Verify the committed `uv` lock and hashed requirements through remote CI and production image builds. Local lock inspection, Compose validation, workflow YAML parsing, and diff checks pass; the first CI run exposed an invocation-path issue now corrected, with a complete rerun pending.
 - Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
 - Prove the backup/restore path in a Docker-capable environment and document measured RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
 - Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
@@ -70,21 +69,23 @@
   - Fixed the settings boundary with `NoDecode`, retained CSV support, added JSON-array support and configuration regression tests. Added a hostile README prompt-injection fixture and provider-preview assertions for all AI routes. The RQ worker now disposes inherited SQLAlchemy pools after fork; the regression test verifies pool replacement, parent connection safety and a fresh child connection.
   - Final run [48597887756](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48597887756) passed all four jobs. Backend Ruff, mypy and PostgreSQL migrations passed; **68 backend tests passed at 73.07% coverage**. Frontend typecheck/lint/Vitest/build, Gitleaks, Compose config, all three image builds and the full Playwright critical journey passed (**1 browser test passed**). The local machine still lacks usable Python and Docker runtimes, so backend and browser verification ran on GitHub Actions.
 
-- **Supply-chain gates (CI verified and pushed; lockfile follow-up pending):**
+- **Supply-chain gates (including locked backend installs, verified):**
   - Added `.dockerignore` exclusions for Git/workstation metadata, environment files, local credentials, dependencies, caches, test output, and runtime data.
   - Pinned the worker's Semgrep CLI to `1.189.0`; upgraded Gitleaks to `8.30.1` and verify the downloaded amd64/arm64 archive against the release SHA-256 before extraction.
   - Added a pinned `pip-audit` backend check, a first-party Semgrep gate using Repozen's bundled local rules, Trivy image scans for fixable HIGH/CRITICAL OS and library vulnerabilities, and 14-day CycloneDX SBOM artifacts for all three images.
   - The first candidate CI audit found seven advisories in `cryptography 46.0.7`; raised the project minimum to `50.0.0`. The complete rerun [48606809844](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48606809844) passed all four jobs, including backend audit/tests/migrations, frontend audit/tests/build, Gitleaks, Semgrep, all three image scans, SBOM artifact upload and browser E2E.
   - Added `backend/uv.lock` plus hashed production and development requirements exports. CI now performs locked `uv sync` and runs backend checks from that environment; `pip-audit` audits the hashed development export. API and worker images install runtime dependencies with `--require-hashes` before installing Repozen without resolving dependencies again.
-  - Local `docker compose config -q` and `git diff --check` pass. The local environment could not complete a fresh `uv sync` because it has no usable Python installation and package registry access failed; the generated lock therefore still needs remote CI validation before this follow-up is called verified.
-  - Candidate run [48610818557](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48610818557) confirmed locked install, dependency audit, Ruff and mypy, then failed at Alembic. The two steps running from `backend/` used `--project backend`, which incorrectly resolves a nested project path; corrected them to execute in the already selected backend project. The job log API rejected access for this account, so this diagnosis is based on the workflow working-directory/path combination; full CI rerun is required.
+  - Added `backend/uv.lock` and hashed production/development requirements exports. CI syncs and runs from the locked environment; `pip-audit` checks the hashed dev export, and API/worker images install runtime dependencies with `--require-hashes` before installing Repozen without resolving dependencies again.
+  - Initial run [48610818557](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48610818557) passed locked install, audit, Ruff and mypy but failed at Alembic because migration/test commands redundantly specified a nested `--project backend` while already running in that directory. Removed the option from those two commands.
+  - Full rerun [48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651) passed backend (locked install, audit, Ruff, mypy, PostgreSQL migration and tests), frontend, security/container (Gitleaks, Semgrep, all image scans and SBOM uploads) and Compose-backed Playwright E2E. Local `docker compose config -q`, workflow YAML parsing, requirements hash-structure checks and `git diff --check` also pass. Local `uv sync` could not run because this workstation lacks a usable Python runtime and registry DNS access.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
 - `801810b` — `fix(deps): require patched cryptography release` (pushed to `main`; full run `48606809844` passed)
 - `dd28df2` — `ci(security): audit dependencies and scan production images` (included in `801810b`; full run `48606809844` passed)
-- `5fb3994` — `build(deps): lock backend dependencies and image installs` (pushed to branch; initial CI `48610818557` caught a working-directory invocation error; correction pending verification).
+- `5fb3994` — `build(deps): lock backend dependencies and image installs` (pushed to `codex/supply-chain-gates`; full CI run `48611577651` passed after the follow-up correction)
+- `f746649` — `fix(ci): run backend checks from project directory` (pushed to `codex/supply-chain-gates`; full CI run `48611577651` passed)
 - `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)
 - `9b5e3a5` — `test(e2e): disambiguate repository creation action` (pushed; followed by full E2E verification)
 - `d3928e8` — `test(e2e): use exact repository navigation label` (pushed; typecheck passed)
