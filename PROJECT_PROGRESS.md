@@ -97,6 +97,8 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `8a7c353` — `fix(jobs): avoid redispatching deduplicated jobs` (pushed to `codex/supply-chain-gates`; Ruff/syntax checks pass; behavioral CI pending)
+- `adfdb31` — `docs(progress): record webhook recovery candidate`
 - `a371f60` — `fix(webhooks): recover interrupted signed deliveries` (pushed to `codex/supply-chain-gates`; Ruff/syntax checks pass; behavioral CI pending)
 - `f5cf5d3` — `docs(progress): record database URL redaction candidate`
 - `c90c9a0` — `fix(security): redact credentials from database URLs` (pushed to `codex/supply-chain-gates`; Ruff and focused smoke passed; full CI pending)
