@@ -61,10 +61,10 @@ jobs:
         env:
           REPOZEN_ENVIRONMENT: test
           REPOZEN_DATABASE_URL: postgresql+psycopg://repozen:repozen_ci_password@localhost:5432/repozen_ci
-        run: uv run --project backend --locked --all-extras alembic upgrade head
+        run: uv run --locked --all-extras alembic upgrade head
       - name: Run pytest suite with coverage
         working-directory: backend
-        run: uv run --project backend --locked --all-extras pytest --cov=repozen --cov-report=term-missing --cov-fail-under=70
+        run: uv run --locked --all-extras pytest --cov=repozen --cov-report=term-missing --cov-fail-under=70
 
   frontend:
     runs-on: ubuntu-latest

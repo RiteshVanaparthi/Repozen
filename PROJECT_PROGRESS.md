@@ -32,7 +32,7 @@
 
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
-- Verify the committed `uv` lock and hashed requirements through remote CI and production image builds. Local lock inspection, Compose validation, and diff checks pass; remote verification is pending because GitHub is currently unreachable from this session.
+- Verify the committed `uv` lock and hashed requirements through remote CI and production image builds. Local lock inspection, Compose validation, workflow YAML parsing, and diff checks pass; the first CI run exposed an invocation-path issue now corrected, with a complete rerun pending.
 - Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
 - Prove the backup/restore path in a Docker-capable environment and document measured RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
 - Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
@@ -77,13 +77,14 @@
   - The first candidate CI audit found seven advisories in `cryptography 46.0.7`; raised the project minimum to `50.0.0`. The complete rerun [48606809844](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48606809844) passed all four jobs, including backend audit/tests/migrations, frontend audit/tests/build, Gitleaks, Semgrep, all three image scans, SBOM artifact upload and browser E2E.
   - Added `backend/uv.lock` plus hashed production and development requirements exports. CI now performs locked `uv sync` and runs backend checks from that environment; `pip-audit` audits the hashed development export. API and worker images install runtime dependencies with `--require-hashes` before installing Repozen without resolving dependencies again.
   - Local `docker compose config -q` and `git diff --check` pass. The local environment could not complete a fresh `uv sync` because it has no usable Python installation and package registry access failed; the generated lock therefore still needs remote CI validation before this follow-up is called verified.
+  - Candidate run [48610818557](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48610818557) confirmed locked install, dependency audit, Ruff and mypy, then failed at Alembic. The two steps running from `backend/` used `--project backend`, which incorrectly resolves a nested project path; corrected them to execute in the already selected backend project. The job log API rejected access for this account, so this diagnosis is based on the workflow working-directory/path combination; full CI rerun is required.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
 - `801810b` — `fix(deps): require patched cryptography release` (pushed to `main`; full run `48606809844` passed)
 - `dd28df2` — `ci(security): audit dependencies and scan production images` (included in `801810b`; full run `48606809844` passed)
-- Backend dependency lock and hash-enforced container install candidate — not yet committed or pushed; local Compose and diff checks pass, remote verification pending.
+- `5fb3994` — `build(deps): lock backend dependencies and image installs` (pushed to branch; initial CI `48610818557` caught a working-directory invocation error; correction pending verification).
 - `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)
 - `9b5e3a5` — `test(e2e): disambiguate repository creation action` (pushed; followed by full E2E verification)
 - `d3928e8` — `test(e2e): use exact repository navigation label` (pushed; typecheck passed)
