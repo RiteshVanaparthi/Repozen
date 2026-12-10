@@ -39,7 +39,7 @@
 
 ## Known Issues & Limitations
 - External scanner binaries (`gitleaks`, `semgrep`) are optional in bare-metal local dev; when absent outside `worker.Dockerfile`, Repozen transparently falls back to built-in rulesets and records a `degraded` warning.
-- Lockfile support covers `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`; `yarn.lock`, `pnpm-lock.yaml`, and `poetry.lock` emit explicit coverage warnings.
+- Lockfile support covers `package-lock.json` (v1/v2/v3), Poetry `poetry.lock`, `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`; `yarn.lock` and `pnpm-lock.yaml` still emit explicit coverage warnings.
 - Email delivery (SMTP/provider) is not configured out of the box; non-production environments return invitation/reset URLs cleanly for testing.
 - The current Windows workstation has no active Docker daemon or WSL distro, so live container startup could not be checked locally; GitHub CI successfully built all three production images.
 - `Starlette TestClient` emits a deprecation warning with the installed `httpx` package; all current backend tests pass.
@@ -78,6 +78,11 @@
   - PR summaries now use a token-keyed HMAC marker and update an existing Repozen comment, retry transport/transient HTTP failures up to three attempts, and expose posted/skipped/failed status in the indexing job result.
   - Failed `index_repository` and `run_scan` jobs can be retried by developers from the dashboard. A retry creates a new auditable job; failed scans receive a fresh queued Scan record, and repository/workspace scope is checked before dispatch.
   - Added regressions for interrupted delivery recovery, completed replay, changed event header, oversized delivery ID, comment update after an ambiguous create timeout, transient HTTP retries, and summary failure visibility. Ruff, Python syntax compilation, and focused runtime checks pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
+
+- **Poetry dependency lock parsing (2026-12-11, branch candidate):**
+  - Added `poetry.lock` resolution alongside sibling PEP 621 and Poetry manifests, including direct runtime/dev groups, package lock groups, Python-version metadata, transitive dependency paths, and conservative version selection. Conflicting or ambiguous roots/edges remain warnings instead of guessed links.
+  - Added a multi-version real-format fixture and regressions for constraints, scope, chains, markers and malformed lock fallback. Ruff, `py_compile`, `git diff --check`, and a focused runtime parser smoke pass.
+  - The focused pytest command cannot launch because `.venv` still targets the removed Python 3.12 Windows Store executable. GitHub check lookup has also been unavailable due DNS; full behavioral CI is pending.
 
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
