@@ -69,7 +69,7 @@
 - **Connection-string secret redaction (2026-12-11, branch candidate):**
   - Generalized URL userinfo masking from HTTP(S) to any URI scheme, covering PostgreSQL driver URLs and Redis password-only URLs in both log text and URL fields.
   - Added regression assertions for PostgreSQL, Redis, HTTP credentials and URLs without credentials. Ruff passes and a focused runtime smoke check confirms no tested credential survives redaction.
-  - Full backend suite and mypy could not run with the workstation's current environment: the checked-in `.venv` points to a removed Python 3.12 Windows Store runtime; reusing its packages under Python 3.13 fails in compiled `pydantic_core`/mypy modules. CI verification is pending; do not promote to `main` until it passes.
+  - Commit `c90c9a0` is pushed to `codex/supply-chain-gates`. Full backend suite and mypy could not run with the workstation's current environment: the checked-in `.venv` points to a removed Python 3.12 Windows Store runtime; reusing its packages under Python 3.13 fails in compiled `pydantic_core`/mypy modules. GitHub check lookup is currently unavailable due GitHub DNS/API access; CI verification is pending, so do not promote to `main` yet.
 
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
@@ -91,7 +91,7 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
-- URL userinfo credential redaction for database/cache schemes — commit/CI pending.
+- `c90c9a0` — `fix(security): redact credentials from database URLs` (pushed to `codex/supply-chain-gates`; Ruff and focused smoke passed; full CI pending)
 - `2201173` — `fix(security): block disguised CSV formulas` (pushed to `codex/supply-chain-gates`; local checks passed, remote verification pending)
 - `a74e401` — `docs(progress): verify backend dependency lock gates` (fast-forwarded to `main`; records full run `48611577651`)
 - `f746649` — `fix(ci): run backend checks from project directory` (fast-forwarded to `main`; full CI run `48611577651` passed)
