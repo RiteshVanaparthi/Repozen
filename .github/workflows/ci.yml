@@ -140,6 +140,8 @@ jobs:
         run: |
           npm run typecheck:e2e
           npm run test:e2e
+      - name: Verify backup and restore against the isolated Compose stack
+        run: bash infra/scripts/verify-backup-restore.sh
       - name: Capture Compose service logs on failure
         if: failure()
         run: docker compose logs --no-color > "${{ runner.temp }}/repozen-compose.log"

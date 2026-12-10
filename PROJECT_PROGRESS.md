@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Release 1 / 1.5 implementation and verified backend dependency lock are pushed on the production-readiness branch. The latest full CI run ([48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651)) passed frontend, backend, security/container and Compose-backed browser E2E; recovery, scanner and product gaps remain below.
+**Status:** Release 1 / 1.5 implementation and verified backend dependency lock are pushed to `main` at `a74e401`. The latest full CI run ([48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651)) passed frontend, backend, security/container and Compose-backed browser E2E; recovery, scanner and product gaps remain below.
 
 ## Phase Summary
 
@@ -33,7 +33,7 @@
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
 - Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
-- Prove the backup/restore path in a Docker-capable environment and document measured RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
+- Run the new disposable CI backup/restore drill, record its measured round-trip time, and document deployment-specific RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
 - Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
 
@@ -75,17 +75,17 @@
   - Added a pinned `pip-audit` backend check, a first-party Semgrep gate using Repozen's bundled local rules, Trivy image scans for fixable HIGH/CRITICAL OS and library vulnerabilities, and 14-day CycloneDX SBOM artifacts for all three images.
   - The first candidate CI audit found seven advisories in `cryptography 46.0.7`; raised the project minimum to `50.0.0`. The complete rerun [48606809844](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48606809844) passed all four jobs, including backend audit/tests/migrations, frontend audit/tests/build, Gitleaks, Semgrep, all three image scans, SBOM artifact upload and browser E2E.
   - Added `backend/uv.lock` plus hashed production and development requirements exports. CI now performs locked `uv sync` and runs backend checks from that environment; `pip-audit` audits the hashed development export. API and worker images install runtime dependencies with `--require-hashes` before installing Repozen without resolving dependencies again.
-  - Added `backend/uv.lock` and hashed production/development requirements exports. CI syncs and runs from the locked environment; `pip-audit` checks the hashed dev export, and API/worker images install runtime dependencies with `--require-hashes` before installing Repozen without resolving dependencies again.
   - Initial run [48610818557](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48610818557) passed locked install, audit, Ruff and mypy but failed at Alembic because migration/test commands redundantly specified a nested `--project backend` while already running in that directory. Removed the option from those two commands.
   - Full rerun [48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651) passed backend (locked install, audit, Ruff, mypy, PostgreSQL migration and tests), frontend, security/container (Gitleaks, Semgrep, all image scans and SBOM uploads) and Compose-backed Playwright E2E. Local `docker compose config -q`, workflow YAML parsing, requirements hash-structure checks and `git diff --check` also pass. Local `uv sync` could not run because this workstation lacks a usable Python runtime and registry DNS access.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `a74e401` — `docs(progress): verify backend dependency lock gates` (fast-forwarded to `main`; records full run `48611577651`)
+- `f746649` — `fix(ci): run backend checks from project directory` (fast-forwarded to `main`; full CI run `48611577651` passed)
+- `5fb3994` — `build(deps): lock backend dependencies and image installs` (fast-forwarded to `main`; full CI run `48611577651` passed)
 - `801810b` — `fix(deps): require patched cryptography release` (pushed to `main`; full run `48606809844` passed)
 - `dd28df2` — `ci(security): audit dependencies and scan production images` (included in `801810b`; full run `48606809844` passed)
-- `5fb3994` — `build(deps): lock backend dependencies and image installs` (pushed to `codex/supply-chain-gates`; full CI run `48611577651` passed after the follow-up correction)
-- `f746649` — `fix(ci): run backend checks from project directory` (pushed to `codex/supply-chain-gates`; full CI run `48611577651` passed)
 - `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)
 - `9b5e3a5` — `test(e2e): disambiguate repository creation action` (pushed; followed by full E2E verification)
 - `d3928e8` — `test(e2e): use exact repository navigation label` (pushed; typecheck passed)

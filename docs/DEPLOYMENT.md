@@ -58,6 +58,6 @@ Open `http://localhost:5173`. Vite proxies `/api`, `/healthz`, `/readyz`, and `/
 
 ## 4. Backup, Restore & Retention
 
-- **Backup:** `./infra/scripts/backup.sh ./backups/daily` (creates `pg_dump -Fc` + `data.tar.gz` in a mode-700 directory with mode-600 artifacts; database names are read inside the Compose container).
-- **Restore:** `./infra/scripts/restore.sh ./backups/daily`. Test restoration quarterly in an isolated staging environment.
+- **Backup:** `./infra/scripts/backup.sh ./backups/daily` (creates `pg_dump -Fc` + `data.tar.gz` in a mode-700 directory with mode-600 artifacts; database names are read inside the Compose container). Schedule backups during a maintenance window or pause writes so database and filesystem snapshots represent the same point in time.
+- **Restore:** `./infra/scripts/restore.sh ./backups/daily`. The script validates the archives, stops API/worker writes, restores PostgreSQL and repository data, then starts API/worker again. Test restoration quarterly in an isolated staging environment; CI also runs a disposable full round-trip check.
 - **Retention & Deletion:** Deleting a repository (`DELETE /api/v1/repositories/{id}`) or workspace (`DELETE /api/v1/workspaces/{id}`) removes database records and deletes all extracted snapshots and uploaded archives from disk (`remove_repository_data`). Historical snapshots beyond `REPOZEN_SNAPSHOT_KEEP` (default `2`) are automatically pruned after indexing.
