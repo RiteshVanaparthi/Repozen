@@ -86,6 +86,7 @@
 - `5fb3994` — `build(deps): lock backend dependencies and image installs` (fast-forwarded to `main`; full CI run `48611577651` passed)
 - `91e04bb` — `test(ops): verify backup and restore round trip` (pushed to `codex/supply-chain-gates`; first recovery CI run failed)
 - `e000ea1` — `fix(ops): report recovery drill assertion failures` (public check annotation for run `48624548343` identified exit 126: backup/restore scripts lacked executable Git modes; mode fix pending CI verification)
+- `542c4d5` — `fix(ops): mark recovery scripts executable` (cleared exit 126 in run `48626695836`; post-restore readiness timed out, so direct API/proxy diagnostics are added in the next run)
 - `801810b` — `fix(deps): require patched cryptography release` (pushed to `main`; full run `48606809844` passed)
 - `dd28df2` — `ci(security): audit dependencies and scan production images` (included in `801810b`; full run `48606809844` passed)
 - `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)

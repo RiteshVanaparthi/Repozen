@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 # Destructive recovery drill for the disposable Compose stack in GitHub Actions.
 # Do not run this against a deployment containing user data.
@@ -7,6 +7,13 @@ if [[ "${CI:-}" != true || "${GITHUB_ACTIONS:-}" != true ]]; then
   echo "This destructive recovery drill is restricted to GitHub Actions CI." >&2
   exit 1
 fi
+
+on_error() {
+  local status=$?
+  echo "::error title=Backup restore drill::Command failed at line ${BASH_LINENO[0]:-unknown} (exit ${status}): ${BASH_COMMAND}"
+  docker compose ps --all || true
+}
+trap on_error ERR
 : "${RUNNER_TEMP:?RUNNER_TEMP must point to an isolated temporary directory}"
 backup_dir="$(mktemp -d "${RUNNER_TEMP%/}/repozen-restore-drill.XXXXXX")"
 case "${backup_dir}" in
@@ -26,7 +33,7 @@ assert_equal() {
   local expected="$2"
   local actual="$3"
   if [[ "${expected}" != "${actual}" ]]; then
-    echo "${label} mismatch: expected '${expected}', got '${actual}'." >&2
+    echo "::error title=Backup restore drill::${label} mismatch: expected '${expected}', got '${actual}'."
     exit 1
   fi
 }
@@ -46,12 +53,12 @@ data_digest() {
 
 expected_repositories="$(repository_count | tr -d '\r')"
 if [[ ! "${expected_repositories}" =~ ^[1-9][0-9]*$ ]]; then
-  echo "Expected indexed repositories before recovery drill; found ${expected_repositories:-empty}." >&2
+  echo "::error title=Backup restore drill::Expected indexed repositories before the drill; found '${expected_repositories:-empty}'."
   exit 1
 fi
 expected_data="$(data_digest | tr -d '\r')"
 if [[ ! "${expected_data}" =~ ^[a-f0-9]{64}$ ]]; then
-  echo "Expected repository data files before recovery drill; found none." >&2
+  echo "::error title=Backup restore drill::Expected repository data files before the drill; no valid data digest was returned."
   exit 1
 fi
 
@@ -62,7 +69,7 @@ assert_mode "${backup_dir}" 700
 assert_mode "${backup_dir}/repozen.dump" 600
 assert_mode "${backup_dir}/data.tar.gz" 600
 if [[ ! -s "${backup_dir}/repozen.dump" || ! -s "${backup_dir}/data.tar.gz" ]]; then
-  echo "Backup script produced an empty database or repository-data archive." >&2
+  echo "::error title=Backup restore drill::Backup script produced an empty database or repository-data archive."
   exit 1
 fi
 
@@ -80,15 +87,20 @@ remaining_data="$(data_digest | tr -d '\r')"
 assert_equal "Data digest after destructive drill step" "${empty_data_digest}" "${remaining_data}"
 
 ./infra/scripts/restore.sh "${backup_dir}"
-deadline="$(( $(date +%s) + 240 ))"
-until curl --fail --silent http://127.0.0.1:8080/readyz > /dev/null; do
+deadline="$(( $(date +%s) + 90 ))"
+until curl --fail --silent http://127.0.0.1:8000/readyz > /dev/null; do
   if (( $(date +%s) >= deadline )); then
     docker compose logs --no-color
-    echo "API did not become ready after database and filesystem restore." >&2
+    echo "::error title=Backup restore drill::Direct API readiness failed after restore; HTTP status $(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8000/readyz || true)."
     exit 1
   fi
   sleep 2
 done
+if ! curl --fail --silent http://127.0.0.1:8080/readyz > /dev/null; then
+  docker compose logs --no-color
+  echo "::error title=Backup restore drill::Direct API is ready, but readiness through the web proxy failed; HTTP status $(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/readyz || true)."
+  exit 1
+fi
 restored_repositories="$(repository_count | tr -d '\r')"
 restored_data="$(data_digest | tr -d '\r')"
 assert_equal "Restored repository count" "${expected_repositories}" "${restored_repositories}"
