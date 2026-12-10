@@ -84,6 +84,7 @@
 - `a74e401` — `docs(progress): verify backend dependency lock gates` (fast-forwarded to `main`; records full run `48611577651`)
 - `f746649` — `fix(ci): run backend checks from project directory` (fast-forwarded to `main`; full CI run `48611577651` passed)
 - `5fb3994` — `build(deps): lock backend dependencies and image installs` (fast-forwarded to `main`; full CI run `48611577651` passed)
+- `91e04bb` — `test(ops): verify backup and restore round trip` (pushed to `codex/supply-chain-gates`; recovery step failed in run `48623288355`, diagnostic assertions added for rerun)
 - `801810b` — `fix(deps): require patched cryptography release` (pushed to `main`; full run `48606809844` passed)
 - `dd28df2` — `ci(security): audit dependencies and scan production images` (included in `801810b`; full run `48606809844` passed)
 - `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)
