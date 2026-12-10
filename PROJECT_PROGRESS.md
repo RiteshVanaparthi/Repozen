@@ -71,6 +71,11 @@
   - Added regression assertions for PostgreSQL, Redis, HTTP credentials and URLs without credentials. Ruff passes and a focused runtime smoke check confirms no tested credential survives redaction.
   - Commit `c90c9a0` is pushed to `codex/supply-chain-gates`. Full backend suite and mypy could not run with the workstation's current environment: the checked-in `.venv` points to a removed Python 3.12 Windows Store runtime; reusing its packages under Python 3.13 fails in compiled `pydantic_core`/mypy modules. GitHub check lookup is currently unavailable due GitHub DNS/API access; CI verification is pending, so do not promote to `main` yet.
 
+- **GitHub webhook retry recovery (2026-12-11, branch candidate):**
+  - Delivery IDs are no longer silently truncated to fit the database column. Oversized IDs are rejected, and reusing an ID with a different payload or event header returns a conflict.
+  - A same-payload retry can resume a delivery persisted as `received` if the previous request crashed before finishing. Already handled deliveries remain deduplicated.
+  - Added regressions for interrupted delivery recovery, completed replay, changed event header, and oversized delivery ID. Ruff and Python syntax compilation pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
+
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
   - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.

@@ -255,6 +255,8 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
     signature = request.headers.get("X-Hub-Signature-256")
     if not delivery_id or not event:
         raise bad_request("Missing GitHub webhook headers")
+    if len(delivery_id) > 120:
+        raise bad_request("GitHub delivery ID is too long")
     try:
         payload = json.loads(body.decode("utf-8", errors="replace"))
     except json.JSONDecodeError as exc:
@@ -290,24 +292,35 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
     if not secrets_found or not _verify_any(secrets_found, body, signature):
         raise ApiError(401, "invalid_signature", "Webhook signature verification failed")
 
+    payload_hash = hashlib.sha256(body).hexdigest()
     existing = db.scalar(select(WebhookEvent).where(WebhookEvent.delivery_id == delivery_id))
     if existing:
-        return {"ok": True, "duplicate": True}
-    record = WebhookEvent(
-        delivery_id=delivery_id[:120],
-        provider="github",
-        event=event[:80],
-        workspace_id=(
-            repository.workspace_id
-            if repository
-            else (integration.workspace_id if integration else None)
-        ),
-        repository_id=repository.id if repository else None,
-        payload_hash=hashlib.sha256(body).hexdigest(),
-        status="received",
-    )
-    db.add(record)
-    db.commit()
+        if existing.payload_hash != payload_hash:
+            raise ApiError(409, "delivery_conflict", "GitHub delivery ID was reused with new data")
+        if existing.event != event:
+            raise ApiError(409, "delivery_conflict", "GitHub delivery event type changed on retry")
+        if existing.status != "received":
+            return {"ok": True, "duplicate": True}
+        # GitHub retries a delivery when the receiver fails. If the first
+        # request persisted the receipt but crashed before finishing, resume
+        # it instead of permanently treating it as a completed duplicate.
+        record = existing
+    else:
+        record = WebhookEvent(
+            delivery_id=delivery_id,
+            provider="github",
+            event=event[:80],
+            workspace_id=(
+                repository.workspace_id
+                if repository
+                else (integration.workspace_id if integration else None)
+            ),
+            repository_id=repository.id if repository else None,
+            payload_hash=payload_hash,
+            status="received",
+        )
+        db.add(record)
+        db.commit()
 
     if event == "ping":
         record.status = "processed"

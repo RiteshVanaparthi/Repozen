@@ -11,9 +11,10 @@ import zipfile
 from conftest import csrf_headers, register, synthetic_github_token, workspace_id
 from fastapi.testclient import TestClient
 from httpx import Response
+from sqlalchemy import select
 
 from repozen.jobs.queue import wait_for_job
-from repozen.models import Integration, Repository, Workspace
+from repozen.models import Integration, Repository, WebhookEvent, Workspace
 from repozen.security import encrypt_secret
 from repozen.storage import zip_path
 
@@ -409,6 +410,60 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
     assert replay.status_code == 202
     assert replay.json()["duplicate"] is True
     assert len(queued_jobs) == 1
+
+    # A process may crash after persisting receipt but before enqueueing. A
+    # provider retry for the same signed payload must resume the delivery.
+    with session_scope() as db:
+        db.add(
+            WebhookEvent(
+                delivery_id="deliv-retry",
+                provider="github",
+                event="pull_request",
+                workspace_id=ws,
+                repository_id=repo_id,
+                payload_hash=hashlib.sha256(pr_payload).hexdigest(),
+                status="received",
+            )
+        )
+        db.commit()
+    recovered = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-retry",
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert recovered.status_code == 202, recovered.text
+    assert recovered.json()["queued"] is True
+    with session_scope() as db:
+        recovered_event = db.scalar(
+            select(WebhookEvent).where(WebhookEvent.delivery_id == "deliv-retry")
+        )
+        assert recovered_event is not None and recovered_event.status == "queued"
+
+    altered_event = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-retry",
+            "X-GitHub-Event": "ping",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert altered_event.status_code == 409
+
+    too_long = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "x" * 121,
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert too_long.status_code == 400
 
     # The same repository name in another workspace must validate against
     # that workspace's own webhook secret rather than routing ambiguously.
