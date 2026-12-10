@@ -11,11 +11,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 
 # Install optional static-analysis & secret-scanning binaries cleanly.
-ARG GITLEAKS_VERSION=8.21.2
+ARG GITLEAKS_VERSION=8.30.1
 RUN ARCH=$(dpkg --print-architecture) \
-    && if [ "$ARCH" = "amd64" ]; then GL_ARCH="x64"; else GL_ARCH="arm64"; fi \
+    && if [ "$ARCH" = "amd64" ]; then \
+         GL_ARCH="x64"; GL_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"; \
+       elif [ "$ARCH" = "arm64" ]; then \
+         GL_ARCH="arm64"; GL_SHA256="e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"; \
+       else \
+         echo "Unsupported Gitleaks architecture: $ARCH" >&2; exit 1; \
+       fi \
     && curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz" \
        -o /tmp/gitleaks.tar.gz \
+    && echo "${GL_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum --check --status \
     && tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks \
     && rm -f /tmp/gitleaks.tar.gz \
     && chmod 0755 /usr/local/bin/gitleaks
@@ -29,7 +36,7 @@ COPY backend/alembic.ini /app/backend/alembic.ini
 COPY backend/alembic /app/backend/alembic
 
 WORKDIR /app/backend
-RUN pip install --upgrade pip && pip install . semgrep
+RUN pip install --upgrade pip && pip install . semgrep==1.189.0
 
 RUN mkdir -p /app/data/uploads /app/data/repos /app/data/tmp \
     && chown -R repozen:repozen /app

@@ -1,0 +1,56 @@
+# Keep repository and workstation metadata out of every root-context build.
+.git
+.kilo
+.aws
+.codex
+.agents
+.cursor
+
+# Never send environment files, credentials, or local certificates to the daemon.
+.env
+.env.*
+**/.env
+**/.env.*
+secrets/
+**/secrets/
+*.pem
+*.key
+**/*.pem
+**/*.key
+
+# Exclude local runtimes, dependencies, caches, test output, and application data.
+.venv/
+venv/
+**/.venv/
+**/venv/
+node_modules/
+**/node_modules/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.vite/
+**/.vite/
+playwright-report/
+test-results/
+coverage.xml
+.coverage
+htmlcov/
+*.tsbuildinfo
+data/
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+
+# Editor and operating-system files.
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

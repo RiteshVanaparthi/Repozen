@@ -2,7 +2,7 @@ name: Repozen CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/**"]
   pull_request:
     branches: [main]
 
@@ -45,6 +45,10 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: pip install -e ".[dev]"
+      - name: Audit backend dependencies
+        run: |
+          python -m pip install pip-audit==2.10.1
+          pip-audit --local --progress-spinner off
       - name: Lint with Ruff
         run: ruff check backend
       - name: Typecheck with mypy
@@ -165,7 +169,60 @@ jobs:
       - name: Validate Docker Compose configuration
         run: docker compose config -q
       - name: Build API, worker, and web production images
+        id: image-build
         run: |
           docker build -f infra/docker/api.Dockerfile -t repozen-api:ci .
           docker build -f infra/docker/worker.Dockerfile -t repozen-worker:ci .
           docker build -f infra/docker/web.Dockerfile -t repozen-web:ci .
+      - name: Run first-party Semgrep security rules
+        run: |
+          docker run --rm --volume "$GITHUB_WORKSPACE:/src:ro" repozen-worker:ci \
+            semgrep scan \
+              --config /app/backend/repozen/scanners/rules/semgrep.yml \
+              --severity ERROR \
+              --error \
+              /src
+      - name: Scan API image and generate its SBOM
+        if: always() && steps.image-build.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-api:ci
+          version: v0.70.0
+          format: cyclonedx
+          output: sbom-api.cdx.json
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan worker image and generate its SBOM
+        if: always() && steps.image-build.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-worker:ci
+          version: v0.70.0
+          format: cyclonedx
+          output: sbom-worker.cdx.json
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Scan web image and generate its SBOM
+        if: always() && steps.image-build.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-web:ci
+          version: v0.70.0
+          format: cyclonedx
+          output: sbom-web.cdx.json
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Upload container SBOMs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repozen-container-sboms
+          path: sbom-*.cdx.json
+          if-no-files-found: warn
+          retention-days: 14

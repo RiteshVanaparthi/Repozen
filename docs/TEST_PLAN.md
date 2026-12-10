@@ -17,4 +17,4 @@
 ## 4. CI Quality Gates
 - Backend: `ruff check`, `mypy`, `pytest` (with coverage & PostgreSQL/Redis integration checks).
 - Frontend: `eslint`, `tsc --noEmit`, `vitest run`, `vite build`.
-- Security: Secret scanning and the frontend npm dependency audit are enforced in CI; backend dependency audit, first-party SAST, container vulnerability checks, and SBOM publication remain production-readiness follow-up gates. Container image builds are currently verified in CI.
+- Security: Secret scanning and frontend/backend dependency audits are enforced in CI. The worker image runs Repozen's bundled Semgrep rules against first-party source; production images are checked for fixable high/critical OS and library vulnerabilities, and CycloneDX SBOMs are retained as workflow artifacts. Backend dependency locking and full vulnerability reporting for unfixed findings remain follow-up work.

@@ -31,8 +31,8 @@
 - **Production Readiness Follow-up:** GitHub archive redirects are now validated before the redirected request, bounded to five hops, restricted to HTTPS GitHub hosts, and stripped of credentials; production GitHub API URLs require HTTPS. Production startup now rejects short/reused encryption keys, weak PostgreSQL URL passwords, HTTP/private web origins, and CORS lists that omit the public URL. Compose publishes API/web ports on loopback, hides `/metrics` from the public web proxy, and runs migrations once through the migration service. Backup scripts use restrictive file permissions and Compose container credentials. Request/trace IDs are bounded and security headers remain on rejected requests. CI actions are pinned to immutable SHAs, scanner-shaped test values are built at runtime, and CI now builds the worker image as well.
 
 ## Pending Tasks
-- Run the deterministic Playwright journey in CI and resolve any Docker-backed integration failures; local Docker/Python runtime is unavailable on this workstation.
-- Add bounded dependency, first-party SAST, and container CVE checks; generate SBOMs; choose and enforce a reproducible backend dependency lock strategy.
+- Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
+- Enforce a reproducible backend dependency lock strategy. Backend dependency auditing, first-party Semgrep, fixable high/critical image CVE gates, and CycloneDX SBOM artifacts are implemented in the current unverified change and must pass the next remote CI run.
 - Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
 - Prove the backup/restore path in a Docker-capable environment and document measured RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
 - Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
@@ -69,6 +69,12 @@
   - Remote run [48586903134](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48586903134) passed frontend, backend (65 tests), Gitleaks, Compose validation and all production image builds. The E2E job stopped before Playwright: Pydantic Settings JSON-decoded the Compose CSV origins value before its validator.
   - Fixed the settings boundary with `NoDecode`, retained CSV support, added JSON-array support and configuration regression tests. Added a hostile README prompt-injection fixture and provider-preview assertions for all AI routes. The RQ worker now disposes inherited SQLAlchemy pools after fork; the regression test verifies pool replacement, parent connection safety and a fresh child connection.
   - Final run [48597887756](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48597887756) passed all four jobs. Backend Ruff, mypy and PostgreSQL migrations passed; **68 backend tests passed at 73.07% coverage**. Frontend typecheck/lint/Vitest/build, Gitleaks, Compose config, all three image builds and the full Playwright critical journey passed (**1 browser test passed**). The local machine still lacks usable Python and Docker runtimes, so backend and browser verification ran on GitHub Actions.
+
+- **Supply-chain gates (implementation awaiting remote CI):**
+  - Added `.dockerignore` exclusions for Git/workstation metadata, environment files, local credentials, dependencies, caches, test output, and runtime data.
+  - Pinned the worker's Semgrep CLI to `1.189.0`; upgraded Gitleaks to `8.30.1` and verify the downloaded amd64/arm64 archive against the release SHA-256 before extraction.
+  - Added a pinned `pip-audit` backend check, a first-party Semgrep gate using Repozen's bundled local rules, Trivy image scans for fixable HIGH/CRITICAL OS and library vulnerabilities, and 14-day CycloneDX SBOM artifacts for all three images.
+  - Backend dependency ranges still resolve dynamically; a committed lockfile and locked CI/Docker installs remain open until the lock can be generated and reviewed with a functioning Python toolchain.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
