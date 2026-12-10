@@ -126,10 +126,7 @@ class Settings(BaseSettings):
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             raw = value.strip()
-            if raw.startswith("["):
-                value = json.loads(raw)
-            else:
-                value = raw.split(",")
+            value = json.loads(raw) if raw.startswith("[") else raw.split(",")
         if isinstance(value, list):
             return [
                 part.strip().rstrip("/") if isinstance(part, str) else part for part in value

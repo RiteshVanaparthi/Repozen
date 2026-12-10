@@ -67,7 +67,7 @@
   - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.
   - Frontend typecheck, E2E typecheck, lint, 4 Vitest tests, production build, Playwright test discovery, workflow YAML parse, and `docker compose config -q` pass.
   - Remote run [48586903134](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48586903134) passed frontend, backend (65 tests), Gitleaks, Compose validation and all production image builds. The E2E job stopped before Playwright: Pydantic Settings JSON-decoded the Compose CSV origins value before its validator.
-  - Fixed the settings boundary with `NoDecode`, retained CSV support, added JSON-array support and configuration regression tests. Added a hostile README prompt-injection fixture and provider-preview assertions for all AI routes. Remote backend and full browser journey verification are pending; local Python and Docker runtimes are unavailable here.
+  - Fixed the settings boundary with `NoDecode`, retained CSV support, added JSON-array support and configuration regression tests. Added a hostile README prompt-injection fixture and provider-preview assertions for all AI routes. Follow-up run [48592177874](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48592177874) stopped at Ruff's `SIM108` style check before backend tests; the E2E job was skipped. Corrected the style finding; rerun is pending. Local Python and Docker runtimes are unavailable here.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
