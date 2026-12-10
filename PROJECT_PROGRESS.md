@@ -64,7 +64,12 @@
 - **CSV export security regression (2026-12-11, branch candidate):**
   - Fixed spreadsheet formula injection bypasses where leading NULs were removed after prefix inspection and leading Unicode whitespace/BOMs could disguise formula markers.
   - Added CSV tests for `=`, `+`, `-`, `@`, whitespace/linebreak prefixes, BOMs, NULs, and ordinary text.
-  - Verified with the locked Python 3.12 toolchain: `ruff check backend` passed, `mypy backend/repozen` passed (58 files), and **70 backend tests passed at 73.23% coverage**. GitHub verification and promotion to `main` remain pending.
+  - Commit `2201173` is pushed to `codex/supply-chain-gates`. The locked Python 3.12 toolchain passed Ruff, mypy (58 files), and **70 backend tests at 73.23% coverage**; GitHub verification is pending, and the change is not promoted to `main`.
+
+- **Connection-string secret redaction (2026-12-11, branch candidate):**
+  - Generalized URL userinfo masking from HTTP(S) to any URI scheme, covering PostgreSQL driver URLs and Redis password-only URLs in both log text and URL fields.
+  - Added regression assertions for PostgreSQL, Redis, HTTP credentials and URLs without credentials. Ruff passes and a focused runtime smoke check confirms no tested credential survives redaction.
+  - Full backend suite and mypy could not run with the workstation's current environment: the checked-in `.venv` points to a removed Python 3.12 Windows Store runtime; reusing its packages under Python 3.13 fails in compiled `pydantic_core`/mypy modules. CI verification is pending; do not promote to `main` until it passes.
 
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
@@ -86,7 +91,8 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
-- CSV export formula-injection hardening and regression tests — locally verified (70 tests, 73.23% coverage); not yet committed or pushed.
+- URL userinfo credential redaction for database/cache schemes — commit/CI pending.
+- `2201173` — `fix(security): block disguised CSV formulas` (pushed to `codex/supply-chain-gates`; local checks passed, remote verification pending)
 - `a74e401` — `docs(progress): verify backend dependency lock gates` (fast-forwarded to `main`; records full run `48611577651`)
 - `f746649` — `fix(ci): run backend checks from project directory` (fast-forwarded to `main`; full CI run `48611577651` passed)
 - `5fb3994` — `build(deps): lock backend dependencies and image installs` (fast-forwarded to `main`; full CI run `48611577651` passed)

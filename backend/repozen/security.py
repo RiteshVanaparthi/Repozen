@@ -20,6 +20,8 @@ from repozen.config import get_settings
 
 logger = logging.getLogger("repozen.security")
 
+_URL_USERINFO = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^/@\s]*@")
+
 _hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 
 
@@ -116,7 +118,7 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "jwt",
         re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
     ),
-    ("url_credentials", re.compile(r"(?i)(https?://)([^/@\s:]+):([^/@\s]+)@")),
+    ("url_credentials", _URL_USERINFO),
 ]
 
 
@@ -138,7 +140,7 @@ def redact_text(text: str, *, max_length: int = 200_000) -> str:
         if name == "password_assignment":
             result = pattern.sub(lambda m: f"{m.group(1)}={'*' * 8}", result)
         elif name == "url_credentials":
-            result = pattern.sub(lambda m: f"{m.group(1)}***:***@", result)
+            result = pattern.sub(lambda m: f"{m.group(1)}***@", result)
         elif name == "bearer":
             result = pattern.sub("Bearer ********", result)
         else:
@@ -149,7 +151,7 @@ def redact_text(text: str, *, max_length: int = 200_000) -> str:
 def redact_url(url: str | None) -> str | None:
     if not url:
         return None
-    return re.sub(r"(https?://)[^/@\s]+@", r"\1***@", url)
+    return _URL_USERINFO.sub(lambda match: f"{match.group(1)}***@", url)
 
 
 def safe_exception_message(exc: Exception) -> str:
