@@ -74,6 +74,7 @@
   - Added `.dockerignore` exclusions for Git/workstation metadata, environment files, local credentials, dependencies, caches, test output, and runtime data.
   - Pinned the worker's Semgrep CLI to `1.189.0`; upgraded Gitleaks to `8.30.1` and verify the downloaded amd64/arm64 archive against the release SHA-256 before extraction.
   - Added a pinned `pip-audit` backend check, a first-party Semgrep gate using Repozen's bundled local rules, Trivy image scans for fixable HIGH/CRITICAL OS and library vulnerabilities, and 14-day CycloneDX SBOM artifacts for all three images.
+  - The first candidate CI audit found seven advisories in `cryptography 46.0.7`; raised the project minimum to `50.0.0` and await a full rerun to confirm the fix.
   - Backend dependency ranges still resolve dynamically; a committed lockfile and locked CI/Docker installs remain open until the lock can be generated and reviewed with a functioning Python toolchain.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
