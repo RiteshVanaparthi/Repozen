@@ -72,10 +72,84 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
+      - name: Audit frontend dependencies
+        run: npm audit --audit-level=moderate
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  e2e:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Install Chromium for Playwright
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium
+      - name: Package the inert sample repository fixture
+        env:
+          E2E_FIXTURE_ZIP: ${{ runner.temp }}/repozen-sample.zip
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          source = Path("tests/fixtures/sample-repo")
+          with ZipFile(Path(__import__("os").environ["E2E_FIXTURE_ZIP"]), "w", ZIP_DEFLATED) as archive:
+              for path in sorted(source.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(source).as_posix())
+          PY
+      - name: Start isolated Repozen stack
+        env:
+          REPOZEN_OSV_ENABLED: "false"
+          REPOZEN_OUTDATED_CHECK_ENABLED: "false"
+        run: docker compose up --build --detach
+      - name: Wait for API readiness through the web origin
+        run: |
+          deadline=$((SECONDS + 240))
+          until curl --fail --silent http://127.0.0.1:8080/readyz > /dev/null; do
+            if (( SECONDS >= deadline )); then
+              docker compose logs --no-color
+              exit 1
+            fi
+            sleep 2
+          done
+      - name: Typecheck and run browser critical journey
+        working-directory: apps/web
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8080
+          E2E_FIXTURE_ZIP: ${{ runner.temp }}/repozen-sample.zip
+        run: |
+          npm run typecheck:e2e
+          npm run test:e2e
+      - name: Capture Compose service logs on failure
+        if: failure()
+        run: docker compose logs --no-color > "${{ runner.temp }}/repozen-compose.log"
+      - name: Upload browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repozen-e2e-diagnostics
+          path: |
+            apps/web/test-results/
+            apps/web/playwright-report/
+            ${{ runner.temp }}/repozen-compose.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Stop isolated Repozen stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans
 
   security-and-containers:
     runs-on: ubuntu-latest

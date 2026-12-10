@@ -12,9 +12,9 @@
 - Auth & workspace setup forms, navigation, table filters, masked secret rendering, permission-gated UI controls, loading/empty/error states, accessibility semantics.
 
 ## 3. End-to-End Testing (`Playwright`)
-- Critical path: register -> create workspace -> upload sample ZIP -> wait for indexing -> explore files/symbols -> run scan -> triage finding -> ask cited AI question via mock provider -> export report -> verify cross-workspace isolation.
+- Critical path: register -> create workspace -> upload sample ZIP -> wait for indexing -> explore files -> run scan -> triage finding -> configure local AI and inspect a cited, redacted outbound preview without network transmission -> download SARIF -> verify cross-workspace isolation for repositories and findings.
 
 ## 4. CI Quality Gates
 - Backend: `ruff check`, `mypy`, `pytest` (with coverage & PostgreSQL/Redis integration checks).
 - Frontend: `eslint`, `tsc --noEmit`, `vitest run`, `vite build`.
-- Security: Secret scanning is currently enforced in CI; dependency audit, first-party SAST, container vulnerability checks, and SBOM publication are production-readiness follow-up gates. Container image builds are currently verified in CI.
+- Security: Secret scanning and the frontend npm dependency audit are enforced in CI; backend dependency audit, first-party SAST, container vulnerability checks, and SBOM publication remain production-readiness follow-up gates. Container image builds are currently verified in CI.

@@ -31,7 +31,7 @@
 - **Production Readiness Follow-up:** GitHub archive redirects are now validated before the redirected request, bounded to five hops, restricted to HTTPS GitHub hosts, and stripped of credentials; production GitHub API URLs require HTTPS. Production startup now rejects short/reused encryption keys, weak PostgreSQL URL passwords, HTTP/private web origins, and CORS lists that omit the public URL. Compose publishes API/web ports on loopback, hides `/metrics` from the public web proxy, and runs migrations once through the migration service. Backup scripts use restrictive file permissions and Compose container credentials. Request/trace IDs are bounded and security headers remain on rejected requests. CI actions are pinned to immutable SHAs, scanner-shaped test values are built at runtime, and CI now builds the worker image as well.
 
 ## Pending Tasks
-- Make the Playwright journey deterministic, exercise indexing/scanning/triage/reports/workspace isolation, and run it in CI with failure artifacts.
+- Run the deterministic Playwright journey in CI and resolve any Docker-backed integration failures; local Docker/Python runtime is unavailable on this workstation.
 - Add bounded dependency, first-party SAST, and container CVE checks; generate SBOMs; choose and enforce a reproducible backend dependency lock strategy.
 - Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
 - Prove the backup/restore path in a Docker-capable environment and document measured RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
@@ -61,6 +61,12 @@
   - `ruff check backend`, `mypy backend/repozen`, 65 backend tests with 72.70% coverage, frontend typecheck/lint/4 Vitest tests/build, and `docker compose config -q` passed.
   - Playwright is absent from the frontend dependency tree; the existing browser spec conditionally skips ZIP upload and CI does not execute it.
   - The local Docker daemon is unavailable, so container startup and restore drill remain unverified locally. See [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) for finding register, exact baseline details, and limitations.
+
+- **Browser E2E and frontend dependency remediation (work in progress):**
+  - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
+  - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.
+  - Frontend typecheck, E2E typecheck, lint, 4 Vitest tests, production build, Playwright test discovery, workflow YAML parse, and `docker compose config -q` pass.
+  - Full browser journey is queued for GitHub CI because this workstation has no Docker daemon and its Python entry points resolve to an unavailable WindowsApps interpreter. Do not mark this gate complete until remote CI passes.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
