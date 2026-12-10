@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Release 1 / 1.5 implementation is pushed. A fresh production-readiness audit began on 2026-12-10 at `4fc1e93`; follow-up work is active. The latest baseline workflow (`48359977322`) passed, but the audit identified several unverified production gates below.
+**Status:** Release 1 / 1.5 implementation is pushed. A production-readiness continuation is active. The latest full CI run ([48597887756](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48597887756)) passed frontend, backend, security/container and Compose-backed browser E2E; supply-chain, recovery, scanner and product gaps remain below.
 
 ## Phase Summary
 
@@ -17,7 +17,7 @@
 | **Security & Deployment Hardening** | Cross-workspace GitHub webhook routing, GitHub API SSRF controls, migration startup ordering, CSP headers, frontend module cleanup and bundle splitting | **Completed** | `a80286b` — 52 backend tests (72.43% coverage), 4 frontend tests, live HTTP smoke passing |
 | **Production Readiness Follow-up** | GitHub redirect validation, strict production settings, loopback-only Compose ports, private backups, request ID bounds, CI secret-scan cleanup and pinned Actions | **Completed** | `1dbe684` — 65 backend tests (72.70% coverage), 4 frontend tests; run `48359269334` passed all jobs and image builds |
 | **Production Readiness Audit (2026-12-10)** | Independent branch/remote check, documentation review, baseline test runs, feature inventory and prioritized findings | **Completed** | Starting SHA `4fc1e93`; remote matched; latest baseline CI `48359977322` passed. Details and evidence: [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) |
-| **Production Readiness Continuation** | Close browser E2E, security/supply-chain, AI privacy, operations/recovery and product gaps from the audit | **In progress** | No completion claim until each gate has implementation and verification evidence. |
+| **Production Readiness Continuation** | Close security/supply-chain, AI privacy, operations/recovery and product gaps from the audit | **In progress** | Browser critical journey is now verified; remaining work is tracked in [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md). |
 
 ## Completed Work
 - **Phase 0 & 1:** Fixed all `ruff`, `mypy`, and runtime bugs (`Finding.path` crash in `api/findings.py` and `services/ai.py`, unfiltered `total` in `api/repositories.py`, hardcoded `fixed_findings=0` in `scanners/pipeline.py`). Generated `backend/alembic/versions/30f776f4c5e7_initial_schema.py` + `test_migrations.py`. Created core docs & ADRs.
@@ -62,16 +62,24 @@
   - Playwright is absent from the frontend dependency tree; the existing browser spec conditionally skips ZIP upload and CI does not execute it.
   - The local Docker daemon is unavailable, so container startup and restore drill remain unverified locally. See [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) for finding register, exact baseline details, and limitations.
 
-- **Browser E2E and frontend dependency remediation (work in progress):**
+- **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
   - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.
   - Frontend typecheck, E2E typecheck, lint, 4 Vitest tests, production build, Playwright test discovery, workflow YAML parse, and `docker compose config -q` pass.
   - Remote run [48586903134](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48586903134) passed frontend, backend (65 tests), Gitleaks, Compose validation and all production image builds. The E2E job stopped before Playwright: Pydantic Settings JSON-decoded the Compose CSV origins value before its validator.
-  - Fixed the settings boundary with `NoDecode`, retained CSV support, added JSON-array support and configuration regression tests. Added a hostile README prompt-injection fixture and provider-preview assertions for all AI routes. Run [48592677018](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48592677018) passed backend Ruff, mypy, migrations and **67 tests at 73.03% coverage**, plus frontend, Gitleaks, Compose validation, all image builds and API readiness. Run [48593890462](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48593890462) repeated those passes and exposed duplicate `Add repository` buttons; exact-name and first-instance navigation corrections are in place. Run [48595044943](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48595044943) reached scan execution, where the RQ worker hit PostgreSQL `DuplicatePreparedStatement` while updating job progress. Added a SQLAlchemy at-fork pool reset and a regression test that preserves parent connections and opens a fresh child connection. Local Python and Docker runtimes are unavailable here; the backend tests and full browser journey need another CI run.
+  - Fixed the settings boundary with `NoDecode`, retained CSV support, added JSON-array support and configuration regression tests. Added a hostile README prompt-injection fixture and provider-preview assertions for all AI routes. The RQ worker now disposes inherited SQLAlchemy pools after fork; the regression test verifies pool replacement, parent connection safety and a fresh child connection.
+  - Final run [48597887756](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48597887756) passed all four jobs. Backend Ruff, mypy and PostgreSQL migrations passed; **68 backend tests passed at 73.07% coverage**. Frontend typecheck/lint/Vitest/build, Gitleaks, Compose config, all three image builds and the full Playwright critical journey passed (**1 browser test passed**). The local machine still lacks usable Python and Docker runtimes, so backend and browser verification ran on GitHub Actions.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)
+- `9b5e3a5` — `test(e2e): disambiguate repository creation action` (pushed; followed by full E2E verification)
+- `d3928e8` — `test(e2e): use exact repository navigation label` (pushed; typecheck passed)
+- `c1a4894` — `style(config): satisfy Ruff origin parser check` (pushed; subsequent backend suite passed)
+- `a16ed16` — `fix(config,security): parse origins and test AI prompt isolation` (pushed; startup fix and regression tests)
+- `08d9ecb` — `feat(ci,e2e): gate browser critical journey and audit dependencies` (pushed; E2E debugging in follow-ups)
+- `f7fabbd` — `docs(audit): record production readiness baseline` (pushed)
 - `4fc1e93` — `docs(progress): record security and deployment hardening verification` (audit baseline; remote matched at audit start)
 - `1dbe684` — `feat(security,infra,ci): harden production deployment` (pushed; remote CI passed)
 - `a80286b` — `feat(security,infra,web): harden GitHub webhook routing and startup`
