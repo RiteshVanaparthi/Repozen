@@ -78,6 +78,7 @@
   - PR summaries now use a token-keyed HMAC marker and update an existing Repozen comment, retry transport/transient HTTP failures up to three attempts, and expose posted/skipped/failed status in the indexing job result.
   - Failed `index_repository` and `run_scan` jobs can be retried by developers from the dashboard. A retry creates a new auditable job; failed scans receive a fresh queued Scan record, and repository/workspace scope is checked before dispatch.
   - Added regressions for interrupted delivery recovery, completed replay, changed event header, oversized delivery ID, comment update after an ambiguous create timeout, transient HTTP retries, and summary failure visibility. Ruff, Python syntax compilation, and focused runtime checks pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
+  - RQ startup now reconciles queued database jobs into Redis and a 60-second sweep requeues stale jobs after workhorse crashes. Deterministic RQ IDs avoid duplicate dispatch; terminal RQ entries can be cleaned before redispatch. Added recovery-loop and queued-job reconciliation regressions. Repository Ruff, syntax compilation, and diff checks pass; pytest remains unavailable with this workstation's Python environment.
 
 - **Poetry dependency lock parsing (2026-12-11, branch candidate):**
   - Added `poetry.lock` resolution alongside sibling PEP 621 and Poetry manifests, including direct runtime/dev groups, package lock groups, Python-version metadata, transitive dependency paths, and conservative version selection. Conflicting or ambiguous roots/edges remain warnings instead of guessed links.
@@ -104,6 +105,7 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `a2532f6` — `fix(jobs): recover orphaned RQ jobs` (pushed to `codex/supply-chain-gates`; repository Ruff/compile/diff pass; backend tests and CI pending)
 - `76746a4` — `feat(indexing): parse Poetry lockfiles` (pushed to `codex/supply-chain-gates`; Ruff, syntax compilation, focused parser runtime smoke and diff checks pass; full pytest/mypy/CI pending)
 - `233e9a0` — `feat(jobs): add audited failed-job retries` (pushed to `codex/supply-chain-gates`; backend Ruff/compile and frontend typecheck/lint/4 tests/build pass; backend API test and CI pending)
 - `9fee00f` — `fix(github): retry PR summaries idempotently` (pushed to `codex/supply-chain-gates`; Ruff, syntax, and focused runtime checks pass; full backend CI pending)
