@@ -223,6 +223,50 @@ jobs:
           vuln-type: os,library
           ignore-unfixed: true
           exit-code: "1"
+      - name: Report all API image HIGH/CRITICAL vulnerabilities
+        if: always() && steps.image-build.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-api:ci
+          version: v0.70.0
+          format: json
+          output: vulnerabilities-api.json
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          ignore-unfixed: false
+          exit-code: "0"
+      - name: Report all worker image HIGH/CRITICAL vulnerabilities
+        if: always() && steps.image-build.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-worker:ci
+          version: v0.70.0
+          format: json
+          output: vulnerabilities-worker.json
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          ignore-unfixed: false
+          exit-code: "0"
+      - name: Report all web image HIGH/CRITICAL vulnerabilities
+        if: always() && steps.image-build.outcome == 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-web:ci
+          version: v0.70.0
+          format: json
+          output: vulnerabilities-web.json
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          ignore-unfixed: false
+          exit-code: "0"
+      - name: Upload full container vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repozen-container-vulnerability-reports
+          path: vulnerabilities-*.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload container SBOMs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

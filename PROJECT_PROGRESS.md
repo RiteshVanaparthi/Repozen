@@ -112,6 +112,10 @@
   - Initial run [48610818557](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48610818557) passed locked install, audit, Ruff and mypy but failed at Alembic because migration/test commands redundantly specified a nested `--project backend` while already running in that directory. Removed the option from those two commands.
   - Full rerun [48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651) passed backend (locked install, audit, Ruff, mypy, PostgreSQL migration and tests), frontend, security/container (Gitleaks, Semgrep, all image scans and SBOM uploads) and Compose-backed Playwright E2E. Local `docker compose config -q`, workflow YAML parsing, requirements hash-structure checks and `git diff --check` also pass. Local `uv sync` could not run because this workstation lacks a usable Python runtime and registry DNS access.
 
+- **Full container vulnerability visibility (candidate):**
+  - Added non-blocking Trivy JSON reports for HIGH/CRITICAL OS and library findings, including unfixed findings, across API, worker, and web images. Reports are retained as 14-day GitHub Actions artifacts; existing fixable HIGH/CRITICAL gates remain blocking.
+  - The workflow passed local YAML parsing and report-setting assertions, `docker compose config -q`, and `git diff --check`. GitHub Actions and remote Git access currently fail because this workstation cannot resolve GitHub. Do not treat this candidate as CI verified or promote it to `main` until the remote workflow passes.
+
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
