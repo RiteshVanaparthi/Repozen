@@ -33,6 +33,7 @@
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
 - Extend object-level RBAC coverage and continue adversarial export review. CSV formula injection, HTML escaping, and SARIF path/line serialization now have regression coverage.
+- Wire in-app notification email preferences and add a durable retrying mail outbox; SMTP currently sends reset/invitation links only.
 - Run the new disposable CI backup/restore drill, record its measured round-trip time, and document deployment-specific RPO/RTO; verify worker process retries and cancellation/drain.
 - Evaluate durable dead-letter retention, remaining webhook failure paths, and missing production email delivery.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
@@ -89,6 +90,11 @@
   - Added adversarial regressions confirming HTML escapes injected finding/provenance markup. SARIF artifact paths now use URI encoding; malformed, non-positive, oversized, and reversed line ranges are omitted safely.
   - Repository Ruff, syntax compilation, diff checks, and focused HTML/SARIF runtime smoke pass. The backend pytest launcher cannot start because the virtualenv targets the removed Python 3.12 runtime; remote CI status is unavailable due GitHub API DNS failure.
 
+- **Transactional SMTP delivery (2026-12-11, branch candidate):**
+  - Added STARTTLS and implicit TLS SMTP delivery with certificate validation, bounded connection timeouts, optional auth, header-injection checks, and sanitized provider failures. Production config requires a mail host/sender and encrypted transport. Compose passes credentials to API only.
+  - Password reset keeps a generic response and schedules email after the response; token-bearing reset/invitation links are never returned when SMTP is configured. Failed invitation delivery revokes the undelivered invitation and records an audit event. Invitation settings show sent/failed/not-configured status. Reset/invite pages remove token queries from browser history.
+  - Added SMTP, config, password reset, invitation, failure-revocation and URL behavior coverage. Repository Ruff, Python compilation, Compose validation, frontend typecheck/lint/4 tests/build, and focused SMTP runtime smoke pass. Backend pytest cannot start because the local virtualenv points to the removed Python 3.12 runtime; remote CI status is unknown due GitHub API DNS failure. Notification email preferences and durable mail retries remain open.
+
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
   - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.
@@ -109,6 +115,7 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `f4d6946` — `feat(auth): send reset and invitation email` (pushed to `codex/supply-chain-gates`; checks recorded above; backend pytest/CI pending)
 - `153c5e2` — `fix(exports): validate hostile HTML and SARIF data` (pushed to `codex/supply-chain-gates`; Ruff/compile/focused runtime smoke pass; pytest/CI pending)
 - `a2532f6` — `fix(jobs): recover orphaned RQ jobs` (pushed to `codex/supply-chain-gates`; repository Ruff/compile/diff pass; backend tests and CI pending)
 - `76746a4` — `feat(indexing): parse Poetry lockfiles` (pushed to `codex/supply-chain-gates`; Ruff, syntax compilation, focused parser runtime smoke and diff checks pass; full pytest/mypy/CI pending)
