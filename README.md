@@ -7,7 +7,7 @@ Repozen is an AI-assisted repository intelligence and application security platf
 > **Naming note:** *Repozen* is a working project name. Perform trademark and domain clearance before commercial publication.
 
 ---
-
+ 
 ## Key Capabilities
 
 - **Safe Repository Onboarding:** Upload `.zip` archives or connect GitHub repositories (fetched via tarball API — never executes repository lifecycle scripts, build steps, or Git hooks). Path traversal, symlinks, special files, and zip bombs are rejected during ingestion.
