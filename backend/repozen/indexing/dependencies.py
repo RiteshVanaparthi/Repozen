@@ -690,13 +690,13 @@ class ManifestParser:
                 if selected is None:
                     unresolved_roots += 1
                     continue
-                key = selected["key"]
-                direct_scopes[key] = spec["scope"]
-                direct_requirements[key] = spec["requirement"]
+                selected_key: tuple[str, str] = selected["key"]
+                direct_scopes[selected_key] = spec["scope"]
+                direct_requirements[selected_key] = spec["requirement"]
                 if spec["marker"]:
-                    direct_markers[key] = spec["marker"]
-                if key not in root_keys:
-                    root_keys.append(key)
+                    direct_markers[selected_key] = spec["marker"]
+                if selected_key not in root_keys:
+                    root_keys.append(selected_key)
         if unresolved_roots:
             self.result.warnings.append(
                 f"{unresolved_roots} direct Poetry dependencies in {pyproject_path} "
