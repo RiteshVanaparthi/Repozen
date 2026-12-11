@@ -115,6 +115,7 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `094215f` — `fix(auth): clarify invitation delivery retries` (pushed to `codex/supply-chain-gates`; backend Ruff/compile and frontend typecheck/lint/4 tests pass)
 - `f4d6946` — `feat(auth): send reset and invitation email` (pushed to `codex/supply-chain-gates`; checks recorded above; backend pytest/CI pending)
 - `153c5e2` — `fix(exports): validate hostile HTML and SARIF data` (pushed to `codex/supply-chain-gates`; Ruff/compile/focused runtime smoke pass; pytest/CI pending)
 - `a2532f6` — `fix(jobs): recover orphaned RQ jobs` (pushed to `codex/supply-chain-gates`; repository Ruff/compile/diff pass; backend tests and CI pending)
