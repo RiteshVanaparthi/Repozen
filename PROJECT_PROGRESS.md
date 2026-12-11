@@ -32,7 +32,7 @@
 
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
-- Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and HTML/SARIF hostile-output coverage. CSV formula injection cases now have regression coverage.
+- Extend object-level RBAC coverage and continue adversarial export review. CSV formula injection, HTML escaping, and SARIF path/line serialization now have regression coverage.
 - Run the new disposable CI backup/restore drill, record its measured round-trip time, and document deployment-specific RPO/RTO; verify worker process retries and cancellation/drain.
 - Evaluate durable dead-letter retention, remaining webhook failure paths, and missing production email delivery.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
@@ -85,6 +85,10 @@
   - Added a multi-version real-format fixture and regressions for constraints, scope, chains, markers and malformed lock fallback. Ruff, `py_compile`, `git diff --check`, and a focused runtime parser smoke pass.
   - The focused pytest command cannot launch because `.venv` still targets the removed Python 3.12 Windows Store executable. GitHub check lookup has also been unavailable due DNS; full behavioral CI is pending.
 
+- **HTML and SARIF export hardening (2026-12-11, branch candidate):**
+  - Added adversarial regressions confirming HTML escapes injected finding/provenance markup. SARIF artifact paths now use URI encoding; malformed, non-positive, oversized, and reversed line ranges are omitted safely.
+  - Repository Ruff, syntax compilation, diff checks, and focused HTML/SARIF runtime smoke pass. The backend pytest launcher cannot start because the virtualenv targets the removed Python 3.12 runtime; remote CI status is unavailable due GitHub API DNS failure.
+
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
   - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.
@@ -105,6 +109,7 @@
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `153c5e2` — `fix(exports): validate hostile HTML and SARIF data` (pushed to `codex/supply-chain-gates`; Ruff/compile/focused runtime smoke pass; pytest/CI pending)
 - `a2532f6` — `fix(jobs): recover orphaned RQ jobs` (pushed to `codex/supply-chain-gates`; repository Ruff/compile/diff pass; backend tests and CI pending)
 - `76746a4` — `feat(indexing): parse Poetry lockfiles` (pushed to `codex/supply-chain-gates`; Ruff, syntax compilation, focused parser runtime smoke and diff checks pass; full pytest/mypy/CI pending)
 - `233e9a0` — `feat(jobs): add audited failed-job retries` (pushed to `codex/supply-chain-gates`; backend Ruff/compile and frontend typecheck/lint/4 tests/build pass; backend API test and CI pending)
