@@ -170,7 +170,7 @@ export function SettingsPage() {
       }),
     onSuccess: (inv) => {
       setErrMsg("");
-      setInviteEmail("");
+      if (inv.email_delivery !== "failed") setInviteEmail("");
       setLastInviteUrl(inv.invite_url || "");
       setNotice(
         inv.email_delivery === "failed"

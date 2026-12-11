@@ -381,13 +381,14 @@ def invite_member(
     delivery_failed = False
     if settings.email_configured:
         mail_invite_url = f"{settings.public_web_url}/accept-invite?token={token}"
+        role_label = invitation.role.value if isinstance(invitation.role, Role) else invitation.role
         try:
             send_transactional_email(
                 to=invitation.email,
                 subject=f"Invitation to join {access.workspace.name} on Repozen",
                 body=(
                     f"You have been invited to join {access.workspace.name} "
-                    f"on Repozen as a {invitation.role}.\n\n"
+                    f"on Repozen as a {role_label}.\n\n"
                     f"Accept the invitation within seven days:\n{mail_invite_url}\n\n"
                     "If you were not expecting this invitation, you can ignore this message."
                 ),
