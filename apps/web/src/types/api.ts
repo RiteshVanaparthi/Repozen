@@ -402,6 +402,7 @@ export interface InvitationItem {
   accepted_at: string | null;
   created_at: string;
   invite_url?: string | null;
+  email_delivery?: "sent" | "failed" | "not_configured" | null;
 }
 
 export interface AuditLogItem {

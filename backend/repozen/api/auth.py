@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ from repozen.api.deps import (
 from repozen.config import get_settings
 from repozen.db import get_db
 from repozen.errors import ApiError, bad_request, unauthorized
+from repozen.logging_setup import get_logger
 from repozen.models import AuthSession, User
 from repozen.schemas import (
     LoginRequest,
@@ -42,9 +43,27 @@ from repozen.services.auth import (
     revoke_session,
     set_session_cookies,
 )
+from repozen.services.email import EmailDeliveryError, send_transactional_email
 from repozen.services.workspaces import create_workspace
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = get_logger("repozen.api.auth")
+
+
+def _send_reset_email(to: str, display_name: str, reset_url: str) -> None:
+    try:
+        send_transactional_email(
+            to=to,
+            subject="Reset your Repozen password",
+            body=(
+                f"Hello {display_name},\n\n"
+                "Use this link within one hour to reset your Repozen password:\n"
+                f"{reset_url}\n\n"
+                "If you did not request this reset, you can ignore this message."
+            ),
+        )
+    except EmailDeliveryError:
+        logger.warning("Password reset email delivery failed")
 
 
 def _me_payload(db: Session, user: User, csrf: str) -> dict:
@@ -211,6 +230,7 @@ def revoke_other_sessions(
 def request_password_reset(
     payload: PasswordResetRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> dict:
     enforce_rate_limit(request, "password-reset", limit=5, window=3600)
@@ -232,9 +252,15 @@ def request_password_reset(
             ip_address=client_ip(request),
         )
         db.commit()
-        if get_settings().expose_tokens:
+        settings = get_settings()
+        if settings.email_configured:
+            reset_url = f"{settings.public_web_url}/reset-password?token={token}"
+            background_tasks.add_task(
+                _send_reset_email, user.email, user.name or user.email, reset_url
+            )
+        elif settings.expose_tokens:
             response["reset_token"] = token
-            response["reset_url"] = f"{get_settings().public_web_url}/reset-password?token={token}"
+            response["reset_url"] = f"{settings.public_web_url}/reset-password?token={token}"
             response["dev_note"] = (
                 "Email delivery is not configured. This token is exposed because "
                 "REPOZEN_ENVIRONMENT is not production."

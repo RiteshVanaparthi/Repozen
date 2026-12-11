@@ -81,4 +81,4 @@ npm run build
 ## Known Limitations
 - Unsupported Yarn and pnpm lockfiles (`yarn.lock`, `pnpm-lock.yaml`) emit explicit coverage warnings. Poetry lockfiles are parsed for resolved versions, dependency chains, groups, and platform constraints; ambiguous version selections are surfaced as warnings.
 - When `gitleaks` or `semgrep` binaries are not on `PATH` (outside `worker.Dockerfile`), scans run in `degraded` mode using built-in rulesets and report tool availability explicitly.
-- Email delivery for password resets/invitations/notifications is scaffolded; when unconfigured in non-production environments, dev tokens/links are surfaced cleanly in API responses.
+- SMTP delivery supports password reset and workspace invitation emails over STARTTLS or implicit TLS. Production startup requires a sender and relay; development can expose reset/invitation links when mail is not configured. Email delivery for in-app finding notifications is not wired yet.

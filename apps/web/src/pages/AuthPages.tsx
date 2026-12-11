@@ -234,6 +234,12 @@ export function ResetPasswordPage() {
   const [devToken, setDevToken] = useState("");
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (initialToken) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+  }, [initialToken]);
+
   async function requestReset(e: React.FormEvent) {
     e.preventDefault();
     setError("");
@@ -348,6 +354,12 @@ export function AcceptInvitePage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    if (token) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;

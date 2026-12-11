@@ -9,12 +9,14 @@ All endpoints are versioned under `/api/v1`. Interactive OpenAPI docs are availa
 - `GET /api/v1/auth/me` — Return current user, workspaces, and CSRF token.
 - `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{id}`, `POST /api/v1/auth/sessions/revoke-others`
 - `POST /api/v1/auth/password-reset/request`, `POST /api/v1/auth/password-reset/confirm`, `POST /api/v1/auth/change-password`
+- Password-reset requests always return the same generic acknowledgement. With SMTP configured, the one-hour link is delivered by a background task; tokens are exposed only in non-production environments without SMTP.
 
 ## Workspaces, Members & Audit
 - `GET/POST /api/v1/workspaces`, `GET/PATCH/DELETE /api/v1/workspaces/{id}`
 - `PATCH /api/v1/workspaces/{id}/settings`
 - `GET /api/v1/workspaces/{id}/members`, `PATCH/DELETE /api/v1/workspaces/{id}/members/{member_id}`
 - `GET/POST /api/v1/workspaces/{id}/invitations`, `DELETE /api/v1/workspaces/{id}/invitations/{invitation_id}`
+- Invitation creation reports `email_delivery` as `sent`, `failed`, or `not_configured`; the token-bearing URL is returned only in non-production environments when email is unavailable.
 - `GET /api/v1/invitations/preview`, `POST /api/v1/invitations/accept`
 - `GET /api/v1/workspaces/{id}/audit-logs`
 

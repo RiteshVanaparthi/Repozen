@@ -11,6 +11,7 @@ from repozen.config import get_settings
 from repozen.constants import Role
 from repozen.db import get_db, utcnow
 from repozen.errors import bad_request, forbidden, not_found
+from repozen.logging_setup import get_logger
 from repozen.models import (
     AuditLog,
     Finding,
@@ -43,10 +44,12 @@ from repozen.services.auth import (
     accept_invitation,
     create_invitation,
 )
+from repozen.services.email import EmailDeliveryError, send_transactional_email
 from repozen.services.workspaces import create_workspace
 from repozen.storage import remove_repository_data
 
 router = APIRouter(tags=["workspaces"])
+logger = get_logger("repozen.api.workspaces")
 
 
 # ---------------------------------------------------------------------------
@@ -373,9 +376,45 @@ def invite_member(
     )
     db.commit()
     invite_url = None
-    if get_settings().expose_tokens:
-        invite_url = f"{get_settings().public_web_url}/accept-invite?token={token}"
-    return invitation_dict(invitation, invite_url)
+    settings = get_settings()
+    delivery_status = "not_configured"
+    delivery_failed = False
+    if settings.email_configured:
+        mail_invite_url = f"{settings.public_web_url}/accept-invite?token={token}"
+        try:
+            send_transactional_email(
+                to=invitation.email,
+                subject=f"Invitation to join {access.workspace.name} on Repozen",
+                body=(
+                    f"You have been invited to join {access.workspace.name} "
+                    f"on Repozen as a {invitation.role}.\n\n"
+                    f"Accept the invitation within seven days:\n{mail_invite_url}\n\n"
+                    "If you were not expecting this invitation, you can ignore this message."
+                ),
+            )
+            delivery_status = "sent"
+        except EmailDeliveryError:
+            delivery_status = "failed"
+            delivery_failed = True
+            logger.warning("Workspace invitation email delivery failed")
+    elif settings.expose_tokens:
+        invite_url = f"{settings.public_web_url}/accept-invite?token={token}"
+    response = invitation_dict(invitation, invite_url)
+    response["email_delivery"] = delivery_status
+    if delivery_failed:
+        db.delete(invitation)
+        record_audit(
+            db,
+            workspace_id=workspace_id,
+            actor=context.user,
+            action="invitation.email_delivery_failed",
+            target_type="invitation",
+            target_id=invitation.id,
+            metadata={"role": invitation.role},
+            ip_address=client_ip(request),
+        )
+        db.commit()
+    return response
 
 
 @router.delete("/workspaces/{workspace_id}/invitations/{invitation_id}")

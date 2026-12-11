@@ -21,3 +21,8 @@
 ## 4. Reports & Privacy-First AI
 - **Reports:** Export CSV, JSON, SARIF 2.1.0, HTML, or PDF reports with scan provenance (commit SHA, scan time, tool versions, skipped items, limitations).
 - **AI Assistant:** Disabled by default. Configure local Ollama or opt-in external OpenAI-compatible AI in **Settings -> AI & Privacy**. Use **Preview outbound payload only** to inspect redacted requests before sending.
+
+## 5. Account Recovery & Invitations
+- Request a password reset from **Reset password**. When SMTP is configured, Repozen sends a single-use link that expires after one hour; the API response does not include the token.
+- Workspace administrators invite members from **Settings -> Members**. With SMTP configured, invitations are emailed and expire after seven days. A failed SMTP delivery revokes the undelivered invitation so it can be safely retried.
+- Development environments without SMTP can expose the reset or invitation link for testing. Production requires a configured TLS-protected SMTP relay.

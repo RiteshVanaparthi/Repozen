@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from types import SimpleNamespace
 
 from conftest import csrf_headers, register, workspace_id
 from fastapi.testclient import TestClient
@@ -201,6 +202,77 @@ def test_rbac_viewer_and_developer_permissions(client: TestClient) -> None:
         ).status_code
         == 403
     )
+
+
+def test_invitation_uses_email_delivery_and_does_not_return_token(
+    client: TestClient, monkeypatch
+) -> None:
+    from repozen.api import workspaces as workspaces_api
+
+    register(client, email="mail-owner@example.com", name="Mail Owner")
+    ws = workspace_id(client.get(f"{API}/auth/me").json())
+    sent: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        workspaces_api,
+        "get_settings",
+        lambda: SimpleNamespace(
+            email_configured=True,
+            expose_tokens=False,
+            public_web_url="https://repozen.example.com",
+        ),
+    )
+    monkeypatch.setattr(
+        workspaces_api,
+        "send_transactional_email",
+        lambda **kwargs: sent.append(kwargs),
+    )
+
+    response = client.post(
+        f"{API}/workspaces/{ws}/invitations",
+        json={"email": "mail-invite@example.com", "role": "viewer"},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email_delivery"] == "sent"
+    assert "invite_url" not in response.json()
+    assert sent[0]["to"] == "mail-invite@example.com"
+    assert "token=" in sent[0]["body"]
+
+
+def test_failed_invitation_delivery_revokes_undelivered_token(
+    client: TestClient, monkeypatch
+) -> None:
+    from repozen.api import workspaces as workspaces_api
+    from repozen.services.email import EmailDeliveryError
+
+    register(client, email="mail-fail-owner@example.com", name="Mail Fail Owner")
+    ws = workspace_id(client.get(f"{API}/auth/me").json())
+    monkeypatch.setattr(
+        workspaces_api,
+        "get_settings",
+        lambda: SimpleNamespace(
+            email_configured=True,
+            expose_tokens=False,
+            public_web_url="https://repozen.example.com",
+        ),
+    )
+
+    def fail_delivery(**_kwargs):
+        raise EmailDeliveryError("safe error")
+
+    monkeypatch.setattr(workspaces_api, "send_transactional_email", fail_delivery)
+    response = client.post(
+        f"{API}/workspaces/{ws}/invitations",
+        json={"email": "undelivered@example.com", "role": "viewer"},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email_delivery"] == "failed"
+    assert "invite_url" not in response.json()
+    listed = client.get(f"{API}/workspaces/{ws}/invitations").json()
+    assert all(item["id"] != response.json()["id"] for item in listed)
 
 
 def test_password_reset_and_session_revocation(client: TestClient) -> None:

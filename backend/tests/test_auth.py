@@ -1,3 +1,6 @@
+import re
+from types import SimpleNamespace
+
 from conftest import csrf_headers, register
 from fastapi.testclient import TestClient
 
@@ -46,3 +49,37 @@ def test_duplicate_email_rejected(client: TestClient) -> None:
         json={"email": "dev@example.com", "password": "CorrectHorseBattery9", "name": "Dup"},
     )
     assert response.status_code == 409
+
+
+def test_password_reset_sends_link_without_returning_token(
+    client: TestClient, monkeypatch
+) -> None:
+    from repozen.api import auth as auth_api
+
+    register(client, email="mail-reset@example.com", name="Mail Reset")
+    sent: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        auth_api,
+        "get_settings",
+        lambda: SimpleNamespace(
+            email_configured=True,
+            expose_tokens=False,
+            public_web_url="https://repozen.example.com",
+        ),
+    )
+    monkeypatch.setattr(auth_api, "send_transactional_email", lambda **kwargs: sent.append(kwargs))
+
+    response = client.post(
+        "/api/v1/auth/password-reset/request", json={"email": "mail-reset@example.com"}
+    )
+
+    assert response.status_code == 202
+    assert "reset_token" not in response.json()
+    assert "reset_url" not in response.json()
+    assert sent[0]["to"] == "mail-reset@example.com"
+    token = re.search(r"token=([A-Za-z0-9_-]+)", sent[0]["body"])
+    assert token is not None
+    assert client.post(
+        "/api/v1/auth/password-reset/confirm",
+        json={"token": token.group(1), "password": "NewMailPassword123!"},
+    ).status_code == 200

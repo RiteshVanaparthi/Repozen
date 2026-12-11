@@ -172,7 +172,13 @@ export function SettingsPage() {
       setErrMsg("");
       setInviteEmail("");
       setLastInviteUrl(inv.invite_url || "");
-      setNotice(`Invitation created for ${inv.email}.`);
+      setNotice(
+        inv.email_delivery === "failed"
+          ? `Invitation email to ${inv.email} could not be delivered. You can try again.`
+          : inv.email_delivery === "sent"
+            ? `Invitation email sent to ${inv.email}.`
+            : `Invitation created for ${inv.email}.`,
+      );
       queryClient.invalidateQueries({ queryKey: ["invitations", wsId] });
     },
     onError: (e: unknown) => setErrMsg(e instanceof Error ? e.message : "Failed to invite"),

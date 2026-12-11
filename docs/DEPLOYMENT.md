@@ -34,6 +34,7 @@ Open `http://localhost:5173`. Vite proxies `/api`, `/healthz`, `/readyz`, and `/
    - `REPOZEN_SECURE_COOKIES=true` (behind TLS reverse proxy)
    - `POSTGRES_PASSWORD` (at least 32 URL-safe random characters; `openssl rand -hex 32` is suitable)
    - `REPOZEN_PUBLIC_WEB_URL` and `REPOZEN_ALLOWED_ORIGINS` (the same public HTTPS origin)
+   - `REPOZEN_MAIL_HOST`, `REPOZEN_MAIL_FROM`, and credentials when required by your SMTP relay. Production requires STARTTLS or implicit TLS; use `REPOZEN_MAIL_SECURITY=starttls` (commonly port 587) or `ssl` (commonly port 465). Delivery uses a bounded timeout.
    - The Compose web and API ports bind to `127.0.0.1` by default. Put a TLS reverse proxy in front of `127.0.0.1:8080`; the API listens on `127.0.0.1:8000` for local operations and internal monitoring.
 2. Start the stack:
    ```bash

@@ -141,6 +141,7 @@ class InvitationOut(BaseModel):
     accepted_at: datetime | None
     created_at: datetime
     invite_url: str | None = None
+    email_delivery: Literal["sent", "failed", "not_configured"] | None = None
 
 
 # ---------------------------------------------------------------------------
