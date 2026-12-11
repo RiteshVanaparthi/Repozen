@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 
-from repozen.services.exports import render_csv
+from repozen.services.exports import render_csv, render_html, render_sarif
 
 
 def test_csv_export_escapes_formula_prefixes_after_ignored_characters() -> None:
@@ -35,3 +36,62 @@ def test_csv_export_preserves_ordinary_text() -> None:
     assert next(csv.DictReader(io.StringIO(rendered, newline="")))["title"] == (
         "ordinary finding title"
     )
+
+
+def test_html_report_escapes_untrusted_finding_and_provenance_text() -> None:
+    payload = '<script>alert("xss")</script><img src=x onerror=alert(1)>'
+    rendered = render_html(
+        [
+            {
+                "severity": 'high" onclick="alert(1)',
+                "title": payload,
+                "repository": payload,
+                "category": payload,
+                "status": payload,
+                "path": payload,
+            }
+        ],
+        title=payload,
+        workspace_id=payload,
+        generated_by=payload,
+        provenance={"limitations": [payload]},
+    ).decode("utf-8")
+
+    assert "<script>" not in rendered
+    assert "<img src=x" not in rendered
+    assert "&lt;script&gt;" in rendered
+    assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
+
+
+def test_sarif_export_encodes_paths_and_ignores_invalid_line_numbers() -> None:
+    rows = [
+        {
+            "scanner": "semgrep",
+            "rule_id": "rule-1",
+            "title": 'Untrusted "finding"',
+            "category": "sast",
+            "remediation": "Review safely",
+            "start_line": "not-a-number",
+            "end_line": 0,
+            "path": "src/<script>alert(1)</script>.py",
+            "severity": "high",
+            "confidence": "high",
+            "priority_score": 7.5,
+            "status": "open",
+            "repository": "demo",
+            "package": None,
+            "package_version": None,
+            "fixed_version": None,
+            "description": "Details",
+        }
+    ]
+
+    sarif = json.loads(render_sarif(rows))
+    result = sarif["runs"][0]["results"][0]
+    physical = result["locations"][0]["physicalLocation"]
+
+    assert result["message"]["text"] == 'Untrusted "finding"\n\nDetails'
+    assert physical["artifactLocation"]["uri"] == (
+        "src/%3Cscript%3Ealert%281%29%3C/script%3E.py"
+    )
+    assert "region" not in physical
