@@ -347,6 +347,7 @@ def list_invitations(
 @router.post(
     "/workspaces/{workspace_id}/invitations",
     response_model=InvitationOut,
+    response_model_exclude_unset=True,
     status_code=status.HTTP_201_CREATED,
 )
 def invite_member(
