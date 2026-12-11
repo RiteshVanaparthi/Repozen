@@ -34,8 +34,8 @@
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
 - Extend object-level RBAC coverage and continue adversarial export review. CSV formula injection, HTML escaping, and SARIF path/line serialization now have regression coverage.
 - Wire in-app notification email preferences and add a durable retrying mail outbox; SMTP currently sends reset/invitation links only.
-- Run the new disposable CI backup/restore drill, record its measured round-trip time, and document deployment-specific RPO/RTO; verify worker process retries and cancellation/drain.
-- Evaluate durable dead-letter retention, remaining webhook failure paths, and missing production email delivery.
+- CI backup/restore drill passed in 5 seconds; document deployment-specific RPO/RTO and verify worker process retries and cancellation/drain.
+- Evaluate durable dead-letter retention, remaining webhook failure paths, and durable email notification delivery.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
 
 ## Known Issues & Limitations
@@ -81,7 +81,7 @@
   - Added regressions for interrupted delivery recovery, completed replay, changed event header, oversized delivery ID, comment update after an ambiguous create timeout, transient HTTP retries, and summary failure visibility. Ruff, Python syntax compilation, and focused runtime checks pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
   - RQ startup now reconciles queued database jobs into Redis and a 60-second sweep requeues stale jobs after workhorse crashes. Deterministic RQ IDs avoid duplicate dispatch; terminal RQ entries can be cleaned before redispatch. Added recovery-loop and queued-job reconciliation regressions. Repository Ruff, syntax compilation, and diff checks pass; pytest remains unavailable with this workstation's Python environment.
 
-- **Poetry dependency lock parsing (2026-12-11, branch candidate):**
+- **Poetry dependency lock parsing (2026-12-11, branch candidate; CI verified):**
   - Added `poetry.lock` resolution alongside sibling PEP 621 and Poetry manifests, including direct runtime/dev groups, package lock groups, Python-version metadata, transitive dependency paths, and conservative version selection. Conflicting or ambiguous roots/edges remain warnings instead of guessed links.
   - Added a multi-version real-format fixture and regressions for constraints, scope, chains, markers and malformed lock fallback. Ruff, `py_compile`, `git diff --check`, and a focused runtime parser smoke pass.
   - The focused pytest command cannot launch because `.venv` still targets the removed Python 3.12 Windows Store executable. GitHub check lookup has also been unavailable due DNS; full behavioral CI is pending.
@@ -112,13 +112,18 @@
   - Initial run [48610818557](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48610818557) passed locked install, audit, Ruff and mypy but failed at Alembic because migration/test commands redundantly specified a nested `--project backend` while already running in that directory. Removed the option from those two commands.
   - Full rerun [48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651) passed backend (locked install, audit, Ruff, mypy, PostgreSQL migration and tests), frontend, security/container (Gitleaks, Semgrep, all image scans and SBOM uploads) and Compose-backed Playwright E2E. Local `docker compose config -q`, workflow YAML parsing, requirements hash-structure checks and `git diff --check` also pass. Local `uv sync` could not run because this workstation lacks a usable Python runtime and registry DNS access.
 
-- **Full container vulnerability visibility (candidate):**
+- **Full container vulnerability visibility (CI verified):**
   - Added non-blocking Trivy JSON reports for HIGH/CRITICAL OS and library findings, including unfixed findings, across API, worker, and web images. Reports are retained as 14-day GitHub Actions artifacts; existing fixable HIGH/CRITICAL gates remain blocking.
-  - The workflow passed local YAML parsing and report-setting assertions, `docker compose config -q`, and `git diff --check`. GitHub Actions and remote Git access currently fail because this workstation cannot resolve GitHub. Do not treat this candidate as CI verified or promote it to `main` until the remote workflow passes.
+  - The full run [48765740332](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48765740332) passed all four jobs: backend Ruff, mypy, PostgreSQL migrations, **92 tests at 74.23% coverage**; frontend audit/typecheck/lint/tests/build; Gitleaks, Semgrep, three image gates, three full vulnerability reports and artifact upload; Playwright critical journey; and the CI-only backup/restore drill (**1 repository and data digest restored in 5 seconds**). Local YAML/report assertions, `docker compose config -q`, Ruff, Python compilation, and `git diff --check` passed. Backend tests ran in CI because the workstation lacks a usable Python 3.12 runtime and local Docker daemon.
+  - Follow-up fixes from the initial CI runs are `96c00f9`, `1894a4b` (Poetry parser mypy variable collisions) and `b46aed5` (omit unset invitation response fields). The final verified run used `b46aed5`; the image reporting change is `a798861`. All are pushed to `codex/supply-chain-gates`; not promoted to `main`.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `b46aed5` — `fix(auth): omit unset invitation response fields` (pushed; included in full passing run `48765740332`)
+- `1894a4b` — `fix(indexing): separate Poetry package and graph keys` (pushed; included in full passing run `48765740332`)
+- `96c00f9` — `fix(indexing): satisfy Poetry parser typecheck` (pushed; included in full passing run `48765740332`)
+- `a798861` — `ci(security): report unfixed image vulnerabilities` (pushed; full vulnerability report steps passed in run `48765740332`)
 - `094215f` — `fix(auth): clarify invitation delivery retries` (pushed to `codex/supply-chain-gates`; backend Ruff/compile and frontend typecheck/lint/4 tests pass)
 - `f4d6946` — `feat(auth): send reset and invitation email` (pushed to `codex/supply-chain-gates`; checks recorded above; backend pytest/CI pending)
 - `153c5e2` — `fix(exports): validate hostile HTML and SARIF data` (pushed to `codex/supply-chain-gates`; Ruff/compile/focused runtime smoke pass; pytest/CI pending)
