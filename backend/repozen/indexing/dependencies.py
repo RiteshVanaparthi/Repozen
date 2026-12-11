@@ -716,9 +716,9 @@ class ManifestParser:
                         else raw_constraint
                     )
                     constraint = str(constraint) if constraint is not None else None
-                    child = resolve(str(dep_name), constraint)
-                    if child is not None and child["key"] not in children:
-                        children.append(child["key"])
+                    resolved_child = resolve(str(dep_name), constraint)
+                    if resolved_child is not None and resolved_child["key"] not in children:
+                        children.append(resolved_child["key"])
                     elif packages_by_name.get(normalize_pypi(str(dep_name))):
                         ambiguous_edges += 1
             adjacency[key] = children
@@ -733,11 +733,11 @@ class ManifestParser:
         while cursor < len(queue):
             current = queue[cursor]
             cursor += 1
-            for child in adjacency.get(current, []):
-                if child in chains:
+            for child_key in adjacency.get(current, []):
+                if child_key in chains:
                     continue
-                chains[child] = [*chains[current], child]
-                queue.append(child)
+                chains[child_key] = [*chains[current], child_key]
+                queue.append(child_key)
         if ambiguous_edges:
             self.result.warnings.append(
                 f"{ambiguous_edges} Poetry dependency edges in {path} had ambiguous locked versions"
