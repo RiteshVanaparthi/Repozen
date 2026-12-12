@@ -1,0 +1,15 @@
+[tool.poetry]
+name = "poetry-app"
+version = "0.1.0"
+description = "Poetry lock parser fixture"
+
+[tool.poetry.dependencies]
+python = "^3.12"
+alpha-lib = "^1.0"
+
+[tool.poetry.dependencies.platformlib]
+version = "^1.1"
+python = ">=3.12"
+
+[tool.poetry.group.test.dependencies]
+pytest = "^8.0"

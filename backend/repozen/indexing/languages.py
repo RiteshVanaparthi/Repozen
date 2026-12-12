@@ -28,6 +28,7 @@ def detect_manifest_kind(path: str) -> str | None:
         "pyproject.toml": "pyproject",
         "Pipfile": "pipfile",
         "Pipfile.lock": "pipfile_lock",
+        "poetry.lock": "poetry_lock",
         "setup.cfg": "setup_cfg",
         "pom.xml": "maven",
         "build.gradle": "gradle",

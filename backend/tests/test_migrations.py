@@ -56,6 +56,7 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch) -> None:
             "integrations",
             "webhook_events",
             "notifications",
+            "email_outbox",
             "audit_logs",
             "jobs",
         }

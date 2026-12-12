@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -653,6 +654,40 @@ class Notification(Base):
     dedupe_key: Mapped[str | None] = mapped_column(String(300), unique=True, nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class EmailOutbox(Base):
+    """Encrypted, durable transactional and notification email delivery queue."""
+
+    __tablename__ = "email_outbox"
+    __table_args__ = (
+        Index("ix_email_outbox_status_next_attempt", "status", "next_attempt_at"),
+        Index("ix_email_outbox_workspace_status", "workspace_id", "status"),
+        CheckConstraint(
+            "status IN ('queued', 'sending', 'retrying', 'sent', 'dead', 'cancelled')",
+            name="email_outbox_status",
+        ),
+        CheckConstraint("attempts >= 0", name="email_outbox_attempts_nonnegative"),
+        CheckConstraint("max_attempts >= 1", name="email_outbox_max_attempts_positive"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    workspace_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True
+    )
+    purpose: Mapped[str] = mapped_column(String(40), nullable=False)
+    related_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(300), unique=True, nullable=True)
+    encrypted_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=8, nullable=False)
+    job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class AuditLog(Base):

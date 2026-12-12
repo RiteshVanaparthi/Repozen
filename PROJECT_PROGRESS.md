@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Release 1 / 1.5 implementation and verified backend dependency lock are pushed on the production-readiness branch. The latest full CI run ([48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651)) passed frontend, backend, security/container and Compose-backed browser E2E; recovery, scanner and product gaps remain below.
+**Status:** Release 1 / 1.5 implementation and verified backend dependency lock are pushed to `main` at `a74e401`. The latest full CI run ([48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651)) passed frontend, backend, security/container and Compose-backed browser E2E; recovery, scanner and product gaps remain below.
 
 ## Phase Summary
 
@@ -32,14 +32,15 @@
 
 ## Pending Tasks
 - Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
-- Add adversarial AI prompt-injection and provider-payload privacy regressions; extend object-level RBAC and hostile-export coverage.
-- Prove the backup/restore path in a Docker-capable environment and document measured RPO/RTO; verify worker retries, cancellation/drain, and failure visibility.
-- Correct stale architecture and quality-gate documentation; evaluate webhook retry/idempotency and missing production email delivery.
+- Extend object-level RBAC coverage and continue adversarial export review. CSV formula injection, HTML escaping, and SARIF path/line serialization now have regression coverage.
+- Wire in-app notification email preferences and add a durable retrying mail outbox; SMTP currently sends reset/invitation links only.
+- CI backup/restore drill passed in 5 seconds; document deployment-specific RPO/RTO and verify worker process retries and cancellation/drain.
+- Evaluate durable dead-letter retention, remaining webhook failure paths, and durable email notification delivery.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
 
 ## Known Issues & Limitations
 - External scanner binaries (`gitleaks`, `semgrep`) are optional in bare-metal local dev; when absent outside `worker.Dockerfile`, Repozen transparently falls back to built-in rulesets and records a `degraded` warning.
-- Lockfile support covers `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`; `yarn.lock`, `pnpm-lock.yaml`, and `poetry.lock` emit explicit coverage warnings.
+- Lockfile support covers `package-lock.json` (v1/v2/v3), Poetry `poetry.lock`, `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`; `yarn.lock` and `pnpm-lock.yaml` still emit explicit coverage warnings.
 - Email delivery (SMTP/provider) is not configured out of the box; non-production environments return invitation/reset URLs cleanly for testing.
 - The current Windows workstation has no active Docker daemon or WSL distro, so live container startup could not be checked locally; GitHub CI successfully built all three production images.
 - `Starlette TestClient` emits a deprecation warning with the installed `httpx` package; all current backend tests pass.
@@ -61,6 +62,39 @@
   - Playwright is absent from the frontend dependency tree; the existing browser spec conditionally skips ZIP upload and CI does not execute it.
   - The local Docker daemon is unavailable, so container startup and restore drill remain unverified locally. See [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) for finding register, exact baseline details, and limitations.
 
+- **CSV export security regression (2026-12-11, branch candidate):**
+  - Fixed spreadsheet formula injection bypasses where leading NULs were removed after prefix inspection and leading Unicode whitespace/BOMs could disguise formula markers.
+  - Added CSV tests for `=`, `+`, `-`, `@`, whitespace/linebreak prefixes, BOMs, NULs, and ordinary text.
+  - Commit `2201173` is pushed to `codex/supply-chain-gates`. The locked Python 3.12 toolchain passed Ruff, mypy (58 files), and **70 backend tests at 73.23% coverage**; GitHub verification is pending, and the change is not promoted to `main`.
+
+- **Connection-string secret redaction (2026-12-11, branch candidate):**
+  - Generalized URL userinfo masking from HTTP(S) to any URI scheme, covering PostgreSQL driver URLs and Redis password-only URLs in both log text and URL fields.
+  - Added regression assertions for PostgreSQL, Redis, HTTP credentials and URLs without credentials. Ruff passes and a focused runtime smoke check confirms no tested credential survives redaction.
+  - Commit `c90c9a0` is pushed to `codex/supply-chain-gates`. Full backend suite and mypy could not run with the workstation's current environment: the checked-in `.venv` points to a removed Python 3.12 Windows Store runtime; reusing its packages under Python 3.13 fails in compiled `pydantic_core`/mypy modules. GitHub check lookup is currently unavailable due GitHub DNS/API access; CI verification is pending, so do not promote to `main` yet.
+
+- **GitHub webhook retry recovery (2026-12-11, branch candidate):**
+  - Delivery IDs are no longer silently truncated to fit the database column. Oversized IDs are rejected, and reusing an ID with a different payload or event header returns a conflict.
+  - A same-payload retry can resume a delivery persisted as `received` if the previous request crashed before finishing. Already handled deliveries remain deduplicated.
+  - Queue deduplication now reports whether it reused a queued/running job; only newly created jobs are dispatched, avoiding duplicate worker deliveries when a webhook retry resumes an active job.
+  - PR summaries now use a token-keyed HMAC marker and update an existing Repozen comment, retry transport/transient HTTP failures up to three attempts, and expose posted/skipped/failed status in the indexing job result.
+  - Failed `index_repository` and `run_scan` jobs can be retried by developers from the dashboard. A retry creates a new auditable job; failed scans receive a fresh queued Scan record, and repository/workspace scope is checked before dispatch.
+  - Added regressions for interrupted delivery recovery, completed replay, changed event header, oversized delivery ID, comment update after an ambiguous create timeout, transient HTTP retries, and summary failure visibility. Ruff, Python syntax compilation, and focused runtime checks pass. The focused pytest could not start because the local virtualenv references the removed Python 3.12 runtime; remote CI verification remains pending.
+  - RQ startup now reconciles queued database jobs into Redis and a 60-second sweep requeues stale jobs after workhorse crashes. Deterministic RQ IDs avoid duplicate dispatch; terminal RQ entries can be cleaned before redispatch. Added recovery-loop and queued-job reconciliation regressions. Repository Ruff, syntax compilation, and diff checks pass; pytest remains unavailable with this workstation's Python environment.
+
+- **Poetry dependency lock parsing (2026-12-11, branch candidate; CI verified):**
+  - Added `poetry.lock` resolution alongside sibling PEP 621 and Poetry manifests, including direct runtime/dev groups, package lock groups, Python-version metadata, transitive dependency paths, and conservative version selection. Conflicting or ambiguous roots/edges remain warnings instead of guessed links.
+  - Added a multi-version real-format fixture and regressions for constraints, scope, chains, markers and malformed lock fallback. Ruff, `py_compile`, `git diff --check`, and a focused runtime parser smoke pass.
+  - The focused pytest command cannot launch because `.venv` still targets the removed Python 3.12 Windows Store executable. GitHub check lookup has also been unavailable due DNS; full behavioral CI is pending.
+
+- **HTML and SARIF export hardening (2026-12-11, branch candidate):**
+  - Added adversarial regressions confirming HTML escapes injected finding/provenance markup. SARIF artifact paths now use URI encoding; malformed, non-positive, oversized, and reversed line ranges are omitted safely.
+  - Repository Ruff, syntax compilation, diff checks, and focused HTML/SARIF runtime smoke pass. The backend pytest launcher cannot start because the virtualenv targets the removed Python 3.12 runtime; remote CI status is unavailable due GitHub API DNS failure.
+
+- **Transactional SMTP delivery (2026-12-11, branch candidate):**
+  - Added STARTTLS and implicit TLS SMTP delivery with certificate validation, bounded connection timeouts, optional auth, header-injection checks, and sanitized provider failures. Production config requires a mail host/sender and encrypted transport. Compose passes credentials to API only.
+  - Password reset keeps a generic response and schedules email after the response; token-bearing reset/invitation links are never returned when SMTP is configured. Failed invitation delivery revokes the undelivered invitation and records an audit event. Invitation settings show sent/failed/not-configured status. Reset/invite pages remove token queries from browser history.
+  - Added SMTP, config, password reset, invitation, failure-revocation and URL behavior coverage. Repository Ruff, Python compilation, Compose validation, frontend typecheck/lint/4 tests/build, and focused SMTP runtime smoke pass. Backend pytest cannot start because the local virtualenv points to the removed Python 3.12 runtime; remote CI status is unknown due GitHub API DNS failure. Notification email preferences and durable mail retries remain open.
+
 - **Browser E2E and frontend dependency hardening (verified milestone):**
   - Added a required Playwright flow for fixture upload/index, explorer, scan, triage, redacted AI payload preview, SARIF download, and repository/finding tenant isolation. Added Compose-backed CI startup/readiness/cleanup and short-retention diagnostics.
   - Added frontend `npm audit --audit-level=moderate`; upgraded vulnerable Vitest 3.2.7 to 4.1.12. `npm audit` now reports **0 vulnerabilities**.
@@ -75,17 +109,42 @@
   - Added a pinned `pip-audit` backend check, a first-party Semgrep gate using Repozen's bundled local rules, Trivy image scans for fixable HIGH/CRITICAL OS and library vulnerabilities, and 14-day CycloneDX SBOM artifacts for all three images.
   - The first candidate CI audit found seven advisories in `cryptography 46.0.7`; raised the project minimum to `50.0.0`. The complete rerun [48606809844](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48606809844) passed all four jobs, including backend audit/tests/migrations, frontend audit/tests/build, Gitleaks, Semgrep, all three image scans, SBOM artifact upload and browser E2E.
   - Added `backend/uv.lock` plus hashed production and development requirements exports. CI now performs locked `uv sync` and runs backend checks from that environment; `pip-audit` audits the hashed development export. API and worker images install runtime dependencies with `--require-hashes` before installing Repozen without resolving dependencies again.
-  - Added `backend/uv.lock` and hashed production/development requirements exports. CI syncs and runs from the locked environment; `pip-audit` checks the hashed dev export, and API/worker images install runtime dependencies with `--require-hashes` before installing Repozen without resolving dependencies again.
   - Initial run [48610818557](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48610818557) passed locked install, audit, Ruff and mypy but failed at Alembic because migration/test commands redundantly specified a nested `--project backend` while already running in that directory. Removed the option from those two commands.
   - Full rerun [48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651) passed backend (locked install, audit, Ruff, mypy, PostgreSQL migration and tests), frontend, security/container (Gitleaks, Semgrep, all image scans and SBOM uploads) and Compose-backed Playwright E2E. Local `docker compose config -q`, workflow YAML parsing, requirements hash-structure checks and `git diff --check` also pass. Local `uv sync` could not run because this workstation lacks a usable Python runtime and registry DNS access.
+
+- **Full container vulnerability visibility (CI verified):**
+  - Added non-blocking Trivy JSON reports for HIGH/CRITICAL OS and library findings, including unfixed findings, across API, worker, and web images. Reports are retained as 14-day GitHub Actions artifacts; existing fixable HIGH/CRITICAL gates remain blocking.
+  - The full run [48765740332](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48765740332) passed all four jobs: backend Ruff, mypy, PostgreSQL migrations, **92 tests at 74.23% coverage**; frontend audit/typecheck/lint/tests/build; Gitleaks, Semgrep, three image gates, three full vulnerability reports and artifact upload; Playwright critical journey; and the CI-only backup/restore drill (**1 repository and data digest restored in 5 seconds**). Local YAML/report assertions, `docker compose config -q`, Ruff, Python compilation, and `git diff --check` passed. Backend tests ran in CI because the workstation lacks a usable Python 3.12 runtime and local Docker daemon.
+  - Follow-up fixes from the initial CI runs are `96c00f9`, `1894a4b` (Poetry parser mypy variable collisions) and `b46aed5` (omit unset invitation response fields). The final verified run used `b46aed5`; the image reporting change is `a798861`. All are pushed to `codex/supply-chain-gates`; not promoted to `main`.
 
 - **Previous baseline smoke checks:** live Uvicorn `GET /healthz` (`200`, `X-Trace-ID` verified), `GET /readyz` (`200`, database ready), and `GET /metrics` (`200`) passed before this hardening update.
 
 ## GitHub Commits
+- `b46aed5` — `fix(auth): omit unset invitation response fields` (pushed; included in full passing run `48765740332`)
+- `1894a4b` — `fix(indexing): separate Poetry package and graph keys` (pushed; included in full passing run `48765740332`)
+- `96c00f9` — `fix(indexing): satisfy Poetry parser typecheck` (pushed; included in full passing run `48765740332`)
+- `a798861` — `ci(security): report unfixed image vulnerabilities` (pushed; full vulnerability report steps passed in run `48765740332`)
+- `094215f` — `fix(auth): clarify invitation delivery retries` (pushed to `codex/supply-chain-gates`; backend Ruff/compile and frontend typecheck/lint/4 tests pass)
+- `f4d6946` — `feat(auth): send reset and invitation email` (pushed to `codex/supply-chain-gates`; checks recorded above; backend pytest/CI pending)
+- `153c5e2` — `fix(exports): validate hostile HTML and SARIF data` (pushed to `codex/supply-chain-gates`; Ruff/compile/focused runtime smoke pass; pytest/CI pending)
+- `a2532f6` — `fix(jobs): recover orphaned RQ jobs` (pushed to `codex/supply-chain-gates`; repository Ruff/compile/diff pass; backend tests and CI pending)
+- `76746a4` — `feat(indexing): parse Poetry lockfiles` (pushed to `codex/supply-chain-gates`; Ruff, syntax compilation, focused parser runtime smoke and diff checks pass; full pytest/mypy/CI pending)
+- `233e9a0` — `feat(jobs): add audited failed-job retries` (pushed to `codex/supply-chain-gates`; backend Ruff/compile and frontend typecheck/lint/4 tests/build pass; backend API test and CI pending)
+- `9fee00f` — `fix(github): retry PR summaries idempotently` (pushed to `codex/supply-chain-gates`; Ruff, syntax, and focused runtime checks pass; full backend CI pending)
+- `8a7c353` — `fix(jobs): avoid redispatching deduplicated jobs` (pushed to `codex/supply-chain-gates`; Ruff/syntax checks pass; behavioral CI pending)
+- `adfdb31` — `docs(progress): record webhook recovery candidate`
+- `a371f60` — `fix(webhooks): recover interrupted signed deliveries` (pushed to `codex/supply-chain-gates`; Ruff/syntax checks pass; behavioral CI pending)
+- `f5cf5d3` — `docs(progress): record database URL redaction candidate`
+- `c90c9a0` — `fix(security): redact credentials from database URLs` (pushed to `codex/supply-chain-gates`; Ruff and focused smoke passed; full CI pending)
+- `2201173` — `fix(security): block disguised CSV formulas` (pushed to `codex/supply-chain-gates`; local checks passed, remote verification pending)
+- `a74e401` — `docs(progress): verify backend dependency lock gates` (fast-forwarded to `main`; records full run `48611577651`)
+- `f746649` — `fix(ci): run backend checks from project directory` (fast-forwarded to `main`; full CI run `48611577651` passed)
+- `5fb3994` — `build(deps): lock backend dependencies and image installs` (fast-forwarded to `main`; full CI run `48611577651` passed)
+- `91e04bb` — `test(ops): verify backup and restore round trip` (pushed to `codex/supply-chain-gates`; first recovery CI run failed)
+- `e000ea1` — `fix(ops): report recovery drill assertion failures` (public check annotation for run `48624548343` identified exit 126: backup/restore scripts lacked executable Git modes; mode fix pending CI verification)
+- `542c4d5` — `fix(ops): mark recovery scripts executable` (cleared exit 126 in run `48626695836`; post-restore readiness timed out, so direct API/proxy diagnostics are added in the next run)
 - `801810b` — `fix(deps): require patched cryptography release` (pushed to `main`; full run `48606809844` passed)
 - `dd28df2` — `ci(security): audit dependencies and scan production images` (included in `801810b`; full run `48606809844` passed)
-- `5fb3994` — `build(deps): lock backend dependencies and image installs` (pushed to `codex/supply-chain-gates`; full CI run `48611577651` passed after the follow-up correction)
-- `f746649` — `fix(ci): run backend checks from project directory` (pushed to `codex/supply-chain-gates`; full CI run `48611577651` passed)
 - `14ac518` — `fix(db): reset SQLAlchemy pool after worker fork` (pushed; run `48597887756` passed all jobs)
 - `9b5e3a5` — `test(e2e): disambiguate repository creation action` (pushed; followed by full E2E verification)
 - `d3928e8` — `test(e2e): use exact repository navigation label` (pushed; typecheck passed)

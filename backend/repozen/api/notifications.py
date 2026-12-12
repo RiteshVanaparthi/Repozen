@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from repozen.api.deps import AuthContext, get_auth_context
+from repozen.config import get_settings
 from repozen.db import get_db, utcnow
 from repozen.errors import not_found
 from repozen.models import Notification, Workspace
@@ -157,6 +158,7 @@ def get_notification_settings(
     return {
         "notify_severity": preferences.get("notify_severity", "high"),
         "email_enabled": bool(preferences.get("email_enabled", False)),
+        "email_configured": get_settings().email_configured,
     }
 
 
@@ -174,4 +176,5 @@ def update_notification_settings(
     return {
         "notify_severity": preferences["notify_severity"],
         "email_enabled": preferences["email_enabled"],
+        "email_configured": get_settings().email_configured,
     }

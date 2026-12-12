@@ -8,16 +8,99 @@ import io
 import json
 import zipfile
 
+import httpx
 from conftest import csrf_headers, register, synthetic_github_token, workspace_id
 from fastapi.testclient import TestClient
 from httpx import Response
+from sqlalchemy import select
 
 from repozen.jobs.queue import wait_for_job
-from repozen.models import Integration, Repository, Workspace
+from repozen.models import Integration, Repository, WebhookEvent, Workspace
 from repozen.security import encrypt_secret
 from repozen.storage import zip_path
 
 API = "/api/v1"
+
+
+def test_pr_summary_comment_retries_without_creating_duplicates(monkeypatch) -> None:
+    from repozen.integrations import github
+
+    comments: list[dict[str, object]] = []
+    calls = {"post": 0, "patch": 0}
+
+    class FakeClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def get(self, _url: str, **_kwargs) -> Response:
+            return Response(200, json=comments)
+
+        def post(self, _url: str, *, json: dict[str, str], **_kwargs) -> Response:
+            calls["post"] += 1
+            comments.append(
+                {
+                    "id": 77,
+                    "body": json["body"],
+                    "issue_url": "https://api.github.test/repos/acme/demo-service/issues/42",
+                }
+            )
+            # Model the server creating the comment before the response is lost.
+            raise httpx.ReadTimeout("response lost after create")
+
+        def patch(self, _url: str, *, json: dict[str, str], **_kwargs) -> Response:
+            calls["patch"] += 1
+            comments[0]["body"] = json["body"]
+            return Response(200, json={"id": 77, "html_url": "https://github.test/comment/77"})
+
+    monkeypatch.setattr(github, "_client", lambda: FakeClient())
+    monkeypatch.setattr(github.time, "sleep", lambda _seconds: None)
+    result = github.post_pull_request_comment(
+        "acme/demo-service", 42, "Latest scan summary", "test-github-token"
+    )
+
+    assert result["id"] == 77
+    assert calls == {"post": 1, "patch": 1}
+    assert len(comments) == 1
+    assert "Latest scan summary" in str(comments[0]["body"])
+    assert "repozen-pr-summary:" in str(comments[0]["body"])
+
+
+def test_pr_summary_comment_retries_transient_github_status(monkeypatch) -> None:
+    from repozen.integrations import github
+
+    calls = {"get": 0, "post": 0}
+
+    class FakeClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def get(self, _url: str, **_kwargs) -> Response:
+            calls["get"] += 1
+            if calls["get"] < 3:
+                return Response(503, headers={"Retry-After": "0"}, text="temporarily unavailable")
+            return Response(200, json=[])
+
+        def post(self, _url: str, *, json: dict[str, str], **_kwargs) -> Response:
+            calls["post"] += 1
+            return Response(201, json={"id": 81, "html_url": "https://github.test/comment/81"})
+
+        def patch(self, *_args, **_kwargs) -> Response:
+            raise AssertionError("There should be no existing comment to update")
+
+    monkeypatch.setattr(github, "_client", lambda: FakeClient())
+    monkeypatch.setattr(github.time, "sleep", lambda _seconds: None)
+    result = github.post_pull_request_comment(
+        "acme/demo-service", 42, "Latest scan summary", "test-github-token"
+    )
+
+    assert result["id"] == 81
+    assert calls == {"get": 3, "post": 1}
 
 
 def _make_zip(files: dict[str, str]) -> bytes:
@@ -410,6 +493,61 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
     assert replay.json()["duplicate"] is True
     assert len(queued_jobs) == 1
 
+    # A process may crash after persisting receipt but before enqueueing. A
+    # provider retry for the same signed payload must resume the delivery.
+    with session_scope() as db:
+        db.add(
+            WebhookEvent(
+                delivery_id="deliv-retry",
+                provider="github",
+                event="pull_request",
+                workspace_id=ws,
+                repository_id=repo_id,
+                payload_hash=hashlib.sha256(pr_payload).hexdigest(),
+                status="received",
+            )
+        )
+        db.commit()
+    recovered = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-retry",
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert recovered.status_code == 202, recovered.text
+    assert recovered.json()["queued"] is True
+    assert len(queued_jobs) == 1  # Reuses the active job without dispatching it twice.
+    with session_scope() as db:
+        recovered_event = db.scalar(
+            select(WebhookEvent).where(WebhookEvent.delivery_id == "deliv-retry")
+        )
+        assert recovered_event is not None and recovered_event.status == "queued"
+
+    altered_event = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-retry",
+            "X-GitHub-Event": "ping",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert altered_event.status_code == 409
+
+    too_long = client.post(
+        f"{API}/webhooks/github",
+        content=pr_payload,
+        headers={
+            "X-GitHub-Delivery": "x" * 121,
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": sig,
+        },
+    )
+    assert too_long.status_code == 400
+
     # The same repository name in another workspace must validate against
     # that workspace's own webhook secret rather than routing ambiguously.
     second_secret = "whsec_second_workspace_secret"  # noqa: S105 - test webhook HMAC secret
@@ -471,12 +609,28 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
     from repozen.jobs.tasks import _maybe_post_pr_summary
 
     with session_scope() as db:
-        _maybe_post_pr_summary(
+        summary_status = _maybe_post_pr_summary(
             db,
             repo_id,
             42,
             {"status": "succeeded", "new_findings": 1, "by_severity": {"high": 1}},
         )
+    assert summary_status["status"] == "posted"
     assert len(posted) == 1
     assert posted[0][0] == "acme/demo-service" and posted[0][1] == 42
     assert "high=1" in posted[0][2]
+
+    from repozen.integrations.github import GitHubError
+
+    def fail_comment(*_args, **_kwargs):
+        raise GitHubError("temporary GitHub outage", 502)
+
+    monkeypatch.setattr("repozen.integrations.github.post_pull_request_comment", fail_comment)
+    with session_scope() as db:
+        summary_status = _maybe_post_pr_summary(
+            db,
+            repo_id,
+            42,
+            {"status": "succeeded", "new_findings": 1, "by_severity": {"high": 1}},
+        )
+    assert summary_status == {"status": "failed", "error": "temporary GitHub outage"}

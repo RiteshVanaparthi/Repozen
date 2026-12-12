@@ -49,7 +49,7 @@ def create_job(
     created_by_id: str | None = None,
     message: str = "Queued",
     dedupe: bool = True,
-) -> Job:
+) -> tuple[Job, bool]:
     if dedupe and repository_id:
         existing = db.scalar(
             select(Job)
@@ -61,7 +61,7 @@ def create_job(
             .order_by(Job.created_at.desc())
         )
         if existing:
-            return existing
+            return existing, False
     job = Job(
         type=job_type,
         payload=payload,
@@ -73,7 +73,7 @@ def create_job(
     )
     db.add(job)
     db.flush()
-    return job
+    return job, True
 
 
 def dispatch_job(job_id: str) -> None:
@@ -83,15 +83,47 @@ def dispatch_job(job_id: str) -> None:
         try:
             import redis
             from rq import Queue
+            from rq.exceptions import DuplicateJobError
+            from rq.job import JobStatus
+            from rq.registry import CanceledJobRegistry, FailedJobRegistry, FinishedJobRegistry
 
             connection = redis.Redis.from_url(settings.redis_url)
             queue = Queue(connection=connection, default_timeout=settings.job_timeout_seconds)
-            queue.enqueue(
-                "repozen.jobs.tasks.execute_job",
-                job_id,
-                job_timeout=settings.job_timeout_seconds,
-                failure_ttl=7 * 24 * 3600,
-            )
+            with session_scope() as db:
+                job = db.get(Job, job_id)
+                if job is None or job.status != "queued":
+                    return
+                rq_job_id = f"repozen-{job.id}-{job.attempts}"
+            existing = queue.fetch_job(rq_job_id)
+            if existing is not None:
+                existing_status = existing.get_status()
+                if existing_status in {
+                    JobStatus.QUEUED,
+                    JobStatus.STARTED,
+                    JobStatus.DEFERRED,
+                    JobStatus.SCHEDULED,
+                }:
+                    logger.info("RQ job %s is already active; skipping dispatch", rq_job_id)
+                    return
+                registry_type = {
+                    JobStatus.FAILED: FailedJobRegistry,
+                    JobStatus.FINISHED: FinishedJobRegistry,
+                    JobStatus.CANCELED: CanceledJobRegistry,
+                }.get(existing_status)
+                if registry_type:
+                    registry_type(queue=queue).remove(existing)
+                existing.delete()
+            try:
+                queue.enqueue(
+                    "repozen.jobs.tasks.execute_job",
+                    job_id,
+                    job_id=rq_job_id,
+                    job_timeout=settings.job_timeout_seconds,
+                    failure_ttl=7 * 24 * 3600,
+                )
+            except DuplicateJobError:
+                # Another API/worker process won the race after fetch_job().
+                logger.info("RQ job %s was dispatched concurrently", rq_job_id)
             return
         except Exception:
             logger.exception("failed to enqueue RQ job; marking job failed")
@@ -126,7 +158,7 @@ def enqueue_job(
     message: str = "Queued",
     dedupe: bool = True,
 ) -> Job:
-    job = create_job(
+    job, created = create_job(
         db,
         job_type=job_type,
         payload=payload,
@@ -137,7 +169,8 @@ def enqueue_job(
         dedupe=dedupe,
     )
     db.commit()
-    dispatch_job(job.id)
+    if created:
+        dispatch_job(job.id)
     return job
 
 

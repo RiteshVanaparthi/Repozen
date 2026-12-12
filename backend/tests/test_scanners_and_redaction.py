@@ -26,7 +26,7 @@ from repozen.scanners.external import ToolResult
 from repozen.scanners.osv import advisory_severity, resolve_vulnerabilities
 from repozen.scanners.sast import scan_sast
 from repozen.scanners.secrets import scan_secrets
-from repozen.security import redact_text
+from repozen.security import redact_text, redact_url
 
 API = "/api/v1"
 
@@ -196,6 +196,24 @@ def test_finding_priority_and_secret_redaction() -> None:
     formatted = formatter.format(record)
     assert fake_gh not in formatted
     assert fake_aws not in formatted
+
+    # Database and cache connection strings use non-HTTP schemes and may
+    # use an empty username (for example Redis ACL password-only URLs).
+    db_value = "db" + "-secret" + "-83af"
+    redis_value = "redis" + "-secret" + "-17bc"
+    connection_urls = (
+        f"postgresql+psycopg://repozen:{db_value}@db.internal:5432/repozen",
+        f"redis://:{redis_value}@cache.internal:6379/0",
+    )
+    for connection_url, secret in zip(connection_urls, (db_value, redis_value), strict=True):
+        safe_text = redact_text(f"connection failed: {connection_url}")
+        safe_url = redact_url(connection_url)
+        assert secret not in safe_text
+        assert secret not in (safe_url or "")
+        assert "***@" in safe_text
+        assert "***@" in (safe_url or "")
+
+    assert redact_url("https://example.test/path") == "https://example.test/path"
 
     # Fingerprint stability across line shifts
     f1 = RawFinding(

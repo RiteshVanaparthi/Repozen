@@ -20,6 +20,9 @@ def _production_settings(**overrides: object) -> Settings:
         "redis_url": "redis://redis:6379/0",
         "public_web_url": "https://repozen.example.com",
         "allowed_origins": ["https://repozen.example.com"],
+        "mail_host": "smtp.example.com",
+        "mail_from": "noreply@example.com",
+        "mail_security": "starttls",
     }
     values.update(overrides)
     return Settings(**values)
@@ -71,6 +74,10 @@ def test_allowed_origins_environment_accepts_csv_and_json(
             "must include REPOZEN_PUBLIC_WEB_URL",
         ),
         ({"encryption_key": "too-short"}, "must be at least 32 characters"),
+        ({"mail_host": "", "mail_from": ""}, "are required in production"),
+        ({"mail_security": "none"}, "must use starttls or ssl"),
+        ({"mail_username": "mailer"}, "must be set together"),
+        ({"mail_from": "bad-address"}, "must be a valid email address"),
     ],
 )
 def test_production_settings_reject_unsafe_values(

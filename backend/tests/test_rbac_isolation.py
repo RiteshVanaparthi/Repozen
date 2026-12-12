@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from types import SimpleNamespace
 
 from conftest import csrf_headers, register, workspace_id
 from fastapi.testclient import TestClient
@@ -201,6 +202,91 @@ def test_rbac_viewer_and_developer_permissions(client: TestClient) -> None:
         ).status_code
         == 403
     )
+
+
+def test_invitation_uses_email_delivery_and_does_not_return_token(
+    client: TestClient, monkeypatch
+) -> None:
+    from repozen.api import workspaces as workspaces_api
+
+    register(client, email="mail-owner@example.com", name="Mail Owner")
+    ws = workspace_id(client.get(f"{API}/auth/me").json())
+    sent: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        workspaces_api,
+        "get_settings",
+        lambda: SimpleNamespace(
+            email_configured=True,
+            expose_tokens=False,
+            public_web_url="https://repozen.example.com",
+        ),
+    )
+    monkeypatch.setattr(
+        workspaces_api,
+        "queue_transactional_email",
+        lambda _db, **kwargs: sent.append(kwargs),
+    )
+
+    response = client.post(
+        f"{API}/workspaces/{ws}/invitations",
+        json={"email": "mail-invite@example.com", "role": "viewer"},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email_delivery"] == "queued"
+    assert "invite_url" not in response.json()
+    assert sent[0]["to"] == "mail-invite@example.com"
+    assert "token=" in sent[0]["body"]
+
+
+def test_invitation_email_is_durably_queued_without_revoking_token(
+    client: TestClient, monkeypatch
+) -> None:
+    from repozen.api import workspaces as workspaces_api
+    from repozen.db import session_scope
+    from repozen.models import EmailOutbox
+    from repozen.services import email as email_service
+    from repozen.services import email_outbox
+
+    register(client, email="mail-fail-owner@example.com", name="Mail Fail Owner")
+    ws = workspace_id(client.get(f"{API}/auth/me").json())
+    monkeypatch.setattr(
+        workspaces_api,
+        "get_settings",
+        lambda: SimpleNamespace(
+            email_configured=True,
+            expose_tokens=False,
+            public_web_url="https://repozen.example.com",
+            mail_from="noreply@example.com",
+        ),
+    )
+    monkeypatch.setattr(email_outbox, "get_settings", workspaces_api.get_settings)
+    monkeypatch.setattr(email_service, "get_settings", workspaces_api.get_settings)
+    monkeypatch.setattr(email_outbox, "dispatch_job", lambda _job_id: None)
+    response = client.post(
+        f"{API}/workspaces/{ws}/invitations",
+        json={"email": "undelivered@example.com", "role": "viewer"},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email_delivery"] == "queued"
+    assert "invite_url" not in response.json()
+    listed = client.get(f"{API}/workspaces/{ws}/invitations").json()
+    assert any(item["id"] == response.json()["id"] for item in listed)
+    listed_invitation = next(item for item in listed if item["id"] == response.json()["id"])
+    assert listed_invitation["email_delivery"] == "queued"
+    with session_scope() as db:
+        outbox = db.query(EmailOutbox).filter_by(related_id=response.json()["id"]).one()
+        assert outbox.status == "queued"
+        assert outbox.encrypted_payload is not None
+        assert "token=" not in outbox.encrypted_payload
+        outbox.status = "dead"
+        outbox.encrypted_payload = None
+        db.commit()
+    failed_invitation = client.get(f"{API}/workspaces/{ws}/invitations").json()[0]
+    assert failed_invitation["email_delivery"] == "failed"
 
 
 def test_password_reset_and_session_revocation(client: TestClient) -> None:

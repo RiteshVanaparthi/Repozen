@@ -116,6 +116,47 @@ describe("Repozen Frontend Component Suite", () => {
             { status: 200 },
           );
         }
+        if (url.endsWith("/jobs/job-failed/retry")) {
+          return new Response(
+            JSON.stringify({
+              id: "job-retry",
+              type: "run_scan",
+              status: "queued",
+              progress: 0,
+              message: "Retry queued",
+              error: null,
+              cancel_requested: false,
+              created_at: "2026-01-01Z",
+              started_at: null,
+              finished_at: null,
+              result: {},
+              retry_of: "job-failed",
+            }),
+            { status: 202 },
+          );
+        }
+        if (url.includes("/workspaces/w1/jobs")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "job-failed",
+                  type: "run_scan",
+                  status: "failed",
+                  progress: 0,
+                  message: "Failed",
+                  error: "Temporary scanner failure",
+                  cancel_requested: false,
+                  created_at: "2026-01-01Z",
+                  started_at: "2026-01-01Z",
+                  finished_at: "2026-01-01Z",
+                  result: {},
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
         return new Response(JSON.stringify({ items: [] }), { status: 200 });
       }),
     );
@@ -126,6 +167,13 @@ describe("Repozen Frontend Component Suite", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /Table view/i }));
     expect(screen.getByRole("table")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Retry run scan job" }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(
+        "/api/v1/jobs/job-failed/retry",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
   });
 
   it("renders findings inbox and masked secret detail safely", async () => {

@@ -10,14 +10,16 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import secrets
 import sys
 import urllib.parse
+from email.utils import parseaddr
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -110,6 +112,15 @@ class Settings(BaseSettings):
     github_client_secret: str = ""
     github_webhook_secret: str = ""
 
+    # Transactional email (password resets and workspace invitations)
+    mail_host: str = ""
+    mail_port: int = Field(default=587, ge=1, le=65535)
+    mail_username: str = ""
+    mail_password: str = ""
+    mail_from: str = ""
+    mail_security: Literal["starttls", "ssl", "none"] = "starttls"
+    mail_timeout_seconds: float = Field(default=10, gt=0, le=60)
+
     # AI
     ollama_base_url: str = "http://localhost:11434"
     ai_request_timeout_seconds: int = 120
@@ -151,6 +162,10 @@ class Settings(BaseSettings):
         if self.expose_auth_tokens is not None:
             return self.expose_auth_tokens
         return not self.is_production
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.mail_host.strip() and self.mail_from.strip())
 
     @property
     def fernet_key(self) -> bytes:
@@ -206,6 +221,24 @@ class Settings(BaseSettings):
                 problems.append("REPOZEN_JOB_QUEUE=rq is required in production")
             if self.seed_demo:
                 problems.append("REPOZEN_SEED_DEMO must not be enabled in production")
+            if not self.email_configured:
+                problems.append(
+                    "REPOZEN_MAIL_HOST and REPOZEN_MAIL_FROM are required in production"
+                )
+            elif self.mail_security == "none":
+                problems.append("REPOZEN_MAIL_SECURITY must use starttls or ssl in production")
+            if bool(self.mail_username) != bool(self.mail_password):
+                problems.append(
+                    "REPOZEN_MAIL_USERNAME and REPOZEN_MAIL_PASSWORD must be set together"
+                )
+            if self.mail_from and (
+                "\r" in self.mail_from
+                or "\n" in self.mail_from
+                or not re.fullmatch(
+                    r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", parseaddr(self.mail_from)[1]
+                )
+            ):
+                problems.append("REPOZEN_MAIL_FROM must be a valid email address")
             if not self._is_production_https_url(self.public_web_url):
                 problems.append(
                     "REPOZEN_PUBLIC_WEB_URL must be a public HTTPS origin in production"

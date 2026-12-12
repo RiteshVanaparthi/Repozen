@@ -69,7 +69,11 @@ def member_dict(member: WorkspaceMember, user: Any) -> dict[str, Any]:
     }
 
 
-def invitation_dict(invitation: Invitation, invite_url: str | None = None) -> dict[str, Any]:
+def invitation_dict(
+    invitation: Invitation,
+    invite_url: str | None = None,
+    email_delivery: str | None = None,
+) -> dict[str, Any]:
     data = {
         "id": invitation.id,
         "email": invitation.email,
@@ -80,6 +84,8 @@ def invitation_dict(invitation: Invitation, invite_url: str | None = None) -> di
     }
     if invite_url:
         data["invite_url"] = invite_url
+    if email_delivery is not None:
+        data["email_delivery"] = email_delivery
     return data
 
 

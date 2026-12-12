@@ -6,7 +6,7 @@
 
 ## Scanners & Indexing Issues
 - **`degraded` scanner status ("Gitleaks/Semgrep not installed"):** Install `gitleaks` / `semgrep` binaries or use `infra/docker/worker.Dockerfile` (which bundles both). When absent, Repozen transparently runs built-in rulesets and records a coverage warning.
-- **`unsupported lockfile` warnings (`yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`):** Repozen currently parses `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`.
+- **`unsupported lockfile` warnings (`yarn.lock`, `pnpm-lock.yaml`):** Repozen parses Poetry lockfiles alongside `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`. Poetry constraints that cannot select one locked version are reported as warnings rather than guessed.
 - **Archive rejected during upload:** Check `REPOZEN_UPLOAD_MAX_MB` (default 50 MB), compression ratio (`200`), entry count (`20000`), and ensure the ZIP contains no symlinks or `..` traversal paths.
 
 ## Frontend / CSRF Errors

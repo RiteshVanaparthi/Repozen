@@ -34,6 +34,7 @@ Open `http://localhost:5173`. Vite proxies `/api`, `/healthz`, `/readyz`, and `/
    - `REPOZEN_SECURE_COOKIES=true` (behind TLS reverse proxy)
    - `POSTGRES_PASSWORD` (at least 32 URL-safe random characters; `openssl rand -hex 32` is suitable)
    - `REPOZEN_PUBLIC_WEB_URL` and `REPOZEN_ALLOWED_ORIGINS` (the same public HTTPS origin)
+   - `REPOZEN_MAIL_HOST`, `REPOZEN_MAIL_FROM`, and credentials when required by your SMTP relay. Production requires STARTTLS or implicit TLS; use `REPOZEN_MAIL_SECURITY=starttls` (commonly port 587) or `ssl` (commonly port 465). Delivery uses a bounded timeout. The API and worker containers need these settings; the worker sends encrypted outbox messages and retries them. Do not pass mail credentials to the migration or web containers.
    - The Compose web and API ports bind to `127.0.0.1` by default. Put a TLS reverse proxy in front of `127.0.0.1:8080`; the API listens on `127.0.0.1:8000` for local operations and internal monitoring.
 2. Start the stack:
    ```bash
@@ -58,6 +59,6 @@ Open `http://localhost:5173`. Vite proxies `/api`, `/healthz`, `/readyz`, and `/
 
 ## 4. Backup, Restore & Retention
 
-- **Backup:** `./infra/scripts/backup.sh ./backups/daily` (creates `pg_dump -Fc` + `data.tar.gz` in a mode-700 directory with mode-600 artifacts; database names are read inside the Compose container).
-- **Restore:** `./infra/scripts/restore.sh ./backups/daily`. Test restoration quarterly in an isolated staging environment.
+- **Backup:** `./infra/scripts/backup.sh ./backups/daily` (creates `pg_dump -Fc` + `data.tar.gz` in a mode-700 directory with mode-600 artifacts; database names are read inside the Compose container). Schedule backups during a maintenance window or pause writes so database and filesystem snapshots represent the same point in time.
+- **Restore:** `./infra/scripts/restore.sh ./backups/daily`. The script validates the archives, stops API/worker writes, restores PostgreSQL and repository data, then starts API/worker again. Test restoration quarterly in an isolated staging environment; CI also runs a disposable full round-trip check.
 - **Retention & Deletion:** Deleting a repository (`DELETE /api/v1/repositories/{id}`) or workspace (`DELETE /api/v1/workspaces/{id}`) removes database records and deletes all extracted snapshots and uploaded archives from disk (`remove_repository_data`). Historical snapshots beyond `REPOZEN_SNAPSHOT_KEEP` (default `2`) are automatically pruned after indexing.

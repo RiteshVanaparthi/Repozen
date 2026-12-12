@@ -270,6 +270,9 @@ def accept_invitation(
             )
         )
     invitation.accepted_at = now
+    from repozen.services.email_outbox import cancel_pending_email
+
+    cancel_pending_email(db, purpose="invitation", related_id=invitation.id)
     workspace = db.get(Workspace, invitation.workspace_id)
     if not workspace:
         raise bad_request("This invitation is invalid or has expired")

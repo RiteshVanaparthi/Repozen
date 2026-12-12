@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bar,
   BarChart,
@@ -28,9 +28,20 @@ import {
 import { formatDate } from "../lib/utils";
 
 export function DashboardPage() {
-  const { activeWorkspace } = useAuth();
+  const { activeWorkspace, canWrite } = useAuth();
   const wsId = activeWorkspace?.id || "";
+  const queryClient = useQueryClient();
   const [tableView, setTableView] = useState(false);
+  const [retryError, setRetryError] = useState("");
+
+  const retryJobMutation = useMutation({
+    mutationFn: (jobId: string) =>
+      apiFetch<Job>(`/jobs/${jobId}/retry`, { method: "POST" }),
+    onMutate: () => setRetryError(""),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["jobs", wsId] }),
+    onError: (error: unknown) =>
+      setRetryError(error instanceof Error ? error.message : "Could not retry this job."),
+  });
 
   const statsQuery = useQuery<FindingStats>({
     queryKey: ["findings", "stats", wsId],
@@ -280,6 +291,7 @@ export function DashboardPage() {
 
         <Card className="p-4">
           <h2 className="mb-3 text-sm font-semibold">Recent Background Jobs</h2>
+          {retryError && <p className="mb-2 text-xs text-rose-600" role="alert">{retryError}</p>}
           {jobs.length === 0 ? (
             <p className="text-xs text-slate-500">No indexing or scan jobs recorded yet.</p>
           ) : (
@@ -292,7 +304,20 @@ export function DashboardPage() {
                     </p>
                     <p className="text-[11px] text-slate-500">{formatDate(job.created_at)}</p>
                   </div>
-                  <StatusBadge status={job.status} />
+                  <div className="flex shrink-0 items-center gap-2">
+                    <StatusBadge status={job.status} />
+                    {canWrite && job.status === "failed" && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={retryJobMutation.isPending}
+                        aria-label={`Retry ${job.type.replace(/_/g, " ")} job`}
+                        onClick={() => retryJobMutation.mutate(job.id)}
+                      >
+                        Retry
+                      </Button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>

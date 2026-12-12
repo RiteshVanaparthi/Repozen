@@ -5,15 +5,41 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from pathlib import Path
 
 from conftest import csrf_headers, register, workspace_id
 from fastapi.testclient import TestClient
 
-from repozen.indexing.dependencies import parse_manifests
+from repozen.indexing.dependencies import (
+    _poetry_constraint_matches,
+    _select_poetry_package,
+    parse_manifests,
+)
 from repozen.indexing.symbols import extract_symbols
 from repozen.jobs.queue import wait_for_job
 
 API = "/api/v1"
+
+
+def test_poetry_constraint_matching_handles_caret_tilde_and_comparators() -> None:
+    assert _poetry_constraint_matches("2.1.0", "^2.0") is True
+    assert _poetry_constraint_matches("3.0.0", "^2.0") is False
+    assert _poetry_constraint_matches("1.2.9", "~1.2.3") is True
+    assert _poetry_constraint_matches("1.3.0", "~1.2.3") is False
+    assert _poetry_constraint_matches("1.4.9", "~=1.4.5") is True
+    assert _poetry_constraint_matches("1.5.0", "~=1.4.5") is False
+    assert _poetry_constraint_matches("0.0.5", "^0.0") is True
+    assert _poetry_constraint_matches("0.1.0", "^0.0") is False
+
+
+def test_poetry_package_selection_rejects_conflicts_and_ambiguous_versions() -> None:
+    candidates = [
+        {"version": "1.2.0"},
+        {"version": "1.3.0"},
+    ]
+    assert _select_poetry_package(candidates, "^1.2.1") == candidates[1]
+    assert _select_poetry_package(candidates, "^2.0") is None
+    assert _select_poetry_package([candidates[0]], "^2.0") is None
 
 
 def test_parse_package_lock_v2_direct_and_transitive_chains() -> None:
@@ -85,6 +111,55 @@ def test_parse_python_java_go_rust_and_malformed_manifests() -> None:
     # Warnings recorded for malformed JSON and unsupported yarn.lock
     assert any("Invalid package.json" in w for w in res.warnings)
     assert any("yarn.lock is not parsed yet" in w for w in res.warnings)
+
+
+def test_parse_poetry_lock_resolved_versions_scopes_chains_and_markers() -> None:
+    fixture = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "poetry-app"
+    result = parse_manifests(
+        {
+            "pyproject.toml": (fixture / "pyproject.toml").read_text(encoding="utf-8"),
+            "poetry.lock": (fixture / "poetry.lock").read_text(encoding="utf-8"),
+        }
+    )
+    dependencies = {
+        (dependency.name, dependency.version): dependency for dependency in result.dependencies
+    }
+
+    alpha = dependencies[("alpha-lib", "1.2.0")]
+    middle = dependencies[("middle-lib", "2.1.0")]
+    leaf = dependencies[("leaf-lib", "3.2.0")]
+    pytest = dependencies[("pytest", "8.3.4")]
+    pluggy = dependencies[("pluggy", "1.5.0")]
+    platform = dependencies[("platformlib", "1.1.4")]
+    assert alpha.direct is True and alpha.scope == "runtime"
+    assert middle.direct is False and middle.depth == 1
+    assert middle.metadata["chain"] == ["alpha-lib@1.2.0", "middle-lib@2.1.0"]
+    assert leaf.direct is False and leaf.depth == 2
+    assert leaf.metadata["chain"] == [
+        "alpha-lib@1.2.0",
+        "middle-lib@2.1.0",
+        "leaf-lib@3.2.0",
+    ]
+    assert pytest.direct is True and pytest.scope == "dev:test"
+    assert pluggy.direct is False and pluggy.metadata["chain"] == ["pytest@8.3.4", "pluggy@1.5.0"]
+    assert platform.direct is True and platform.metadata["marker"] == ">=3.12"
+    assert ("middle-lib", "1.9.0") in dependencies
+    assert dependencies[("middle-lib", "1.9.0")].metadata["dependency_path_complete"] is False
+    assert leaf.metadata["dependency_path_complete"] is True
+    assert not any("poetry.lock is not parsed yet" in warning for warning in result.warnings)
+
+
+def test_invalid_poetry_lock_keeps_pyproject_direct_requirements() -> None:
+    result = parse_manifests(
+        {
+            "pyproject.toml": '[project]\ndependencies = ["httpx>=0.27"]\n',
+            "poetry.lock": "[[package]\nname = \"broken\"\n",
+        }
+    )
+    assert any(
+        dependency.name == "httpx" and dependency.direct for dependency in result.dependencies
+    )
+    assert any("Could not parse poetry.lock" in warning for warning in result.warnings)
 
 
 def test_symbol_and_import_extraction_across_languages() -> None:

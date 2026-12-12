@@ -1,7 +1,7 @@
 """Dependency manifest and lockfile parsers.
 
 Supported: npm (package-lock v1/v2/v3, package.json direct), Python
-(requirements.txt, pyproject.toml, Pipfile, Pipfile.lock, setup.cfg), Maven
+(requirements.txt, pyproject.toml, Pipfile, Pipfile.lock, Poetry lock, setup.cfg), Maven
 (pom.xml, Gradle string notation), Go modules and Cargo. Unsupported lockfile
 formats are reported as warnings rather than guessed at.
 """
@@ -112,11 +112,104 @@ def _nm_version(raw: str | None) -> str | None:
     return None
 
 
+def _numeric_release(raw: str) -> tuple[int, ...] | None:
+    if not re.fullmatch(r"v?\d+(?:\.\d+)*", raw.strip(), flags=re.IGNORECASE):
+        return None
+    parts = [int(value) for value in raw.strip().lstrip("vV").split(".")]
+    return tuple(parts)
+
+
+def _compare_releases(left: tuple[int, ...], right: tuple[int, ...]) -> int:
+    width = max(len(left), len(right))
+    padded_left = (*left, *(0 for _ in range(width - len(left))))
+    padded_right = (*right, *(0 for _ in range(width - len(right))))
+    return (padded_left > padded_right) - (padded_left < padded_right)
+
+
+def _poetry_clause_matches(version: str, clause: str) -> bool | None:
+    candidate = _numeric_release(version)
+    raw = clause.strip()
+    if not raw or raw == "*":
+        return True
+    if raw.startswith("^") or (raw.startswith("~") and not raw.startswith("~=")):
+        lower = _numeric_release(raw[1:].strip())
+        if lower is None or candidate is None:
+            return None
+        if raw.startswith("^"):
+            upper_parts = list(lower)
+            bump = next(
+                (idx for idx, part in enumerate(upper_parts) if part != 0),
+                len(upper_parts) - 1,
+            )
+        else:
+            upper_parts = list(lower)
+            bump = 1 if len(upper_parts) > 1 else 0
+        upper_parts[bump] += 1
+        for idx in range(bump + 1, len(upper_parts)):
+            upper_parts[idx] = 0
+        return _compare_releases(candidate, lower) >= 0 and _compare_releases(
+            candidate, tuple(upper_parts)
+        ) < 0
+    wildcard = re.fullmatch(r"v?(\d+(?:\.\d+)*)\.\*", raw, flags=re.IGNORECASE)
+    if wildcard:
+        prefix = tuple(int(value) for value in wildcard.group(1).split("."))
+        return candidate is not None and candidate[: len(prefix)] == prefix
+    match = re.fullmatch(r"(===|==|!=|>=|<=|>|<|~=)?\s*v?(\d+(?:\.\d+)*)", raw)
+    if not match:
+        return None
+    expected = tuple(int(value) for value in match.group(2).split("."))
+    if candidate is None:
+        return None
+    comparison = _compare_releases(candidate, expected)
+    operator = match.group(1) or "=="
+    return {
+        "===": comparison == 0,
+        "==": comparison == 0,
+        "!=": comparison != 0,
+        ">=": comparison >= 0,
+        "<=": comparison <= 0,
+        ">": comparison > 0,
+        "<": comparison < 0,
+        "~=": len(expected) > 1
+        and comparison >= 0
+        and candidate[: len(expected) - 1] == expected[: len(expected) - 1],
+    }[operator]
+
+
+def _poetry_constraint_matches(version: str, constraint: str | None) -> bool | None:
+    if not constraint or constraint.strip() in {"", "*"}:
+        return True
+    for alternative in constraint.split("||"):
+        clauses = [part.strip() for part in alternative.split(",") if part.strip()]
+        results = [_poetry_clause_matches(version, clause) for clause in clauses]
+        if all(result is True for result in results):
+            return True
+    if any(_poetry_clause_matches(version, clause) is None for clause in constraint.split(",")):
+        return None
+    return False
+
+
+def _select_poetry_package(
+    candidates: list[dict[str, Any]], constraint: str | None
+) -> dict[str, Any] | None:
+    if len(candidates) == 1:
+        if _poetry_constraint_matches(str(candidates[0]["version"]), constraint) is False:
+            return None
+        return candidates[0]
+    matches = [
+        package
+        for package in candidates
+        if _poetry_constraint_matches(str(package["version"]), constraint) is True
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 class ManifestParser:
     def __init__(self, files: dict[str, str]) -> None:
         self.files = files
         self.result = ParseResult()
         self._by_name: dict[str, str] = {}
+        self._parsed_poetry_lock_dirs: set[str] = set()
 
     def parse(self) -> ParseResult:
         kinds: dict[str, list[str]] = {}
@@ -140,6 +233,7 @@ class ManifestParser:
                 self._parse_package_json(path, self.files[path])
         for kind, parser in (
             ("pip_requirements", self._parse_requirements),
+            ("poetry_lock", self._parse_poetry_lock),
             ("pyproject", self._parse_pyproject),
             ("pipfile", self._parse_pipfile),
             ("pipfile_lock", self._parse_pipfile_lock),
@@ -154,7 +248,7 @@ class ManifestParser:
                     parser(path, self.files[path])
                 except Exception as exc:
                     self.result.warnings.append(f"Could not parse {path}: {exc}")
-        for unsupported in ("yarn.lock", "pnpm-lock.yaml", "poetry.lock"):
+        for unsupported in ("yarn.lock", "pnpm-lock.yaml"):
             for path in self.files:
                 if PurePosixPath(path).name == unsupported:
                     self.result.warnings.append(
@@ -383,6 +477,8 @@ class ManifestParser:
             self._add("PyPI", name, version, requirement, True, "runtime", path)
 
     def _parse_pyproject(self, path: str, text: str) -> None:
+        if str(PurePosixPath(path).parent) in self._parsed_poetry_lock_dirs:
+            return
         data = tomllib.loads(text)
         project = data.get("project", {})
         if isinstance(project, dict):
@@ -457,6 +553,234 @@ class ManifestParser:
                                 path,
                             )
 
+    def _parse_poetry_lock(self, path: str, text: str) -> None:
+        lock_data = tomllib.loads(text)
+        raw_packages = lock_data.get("package")
+        if not isinstance(raw_packages, list):
+            self.result.warnings.append(f"No package entries found in Poetry lockfile {path}")
+            return
+        if not raw_packages:
+            self.result.warnings.append(f"Poetry lockfile {path} contains no package entries")
+            return
+        if len(raw_packages) > 20_000:
+            self.result.warnings.append(
+                f"Poetry lockfile {path} exceeds the 20000-package analysis limit"
+            )
+            raw_packages = raw_packages[:20_000]
+
+        pyproject_path = str(PurePosixPath(path).parent / "pyproject.toml")
+        root_specs: dict[str, list[dict[str, str]]] = {}
+        if pyproject_path in self.files:
+            project_data = tomllib.loads(self.files[pyproject_path])
+
+            def add_root(raw: str, scope: str, marker_override: str = "") -> None:
+                parsed = parse_requirement_line(raw)
+                if not parsed:
+                    return
+                name, _version, requirement = parsed
+                constraint = re.sub(r"\[[^\]]*\]", "", requirement).strip() or "*"
+                marker = marker_override or (
+                    raw.split(";", 1)[1].strip() if ";" in raw else ""
+                )
+                root_specs.setdefault(name, []).append(
+                    {
+                        "scope": scope,
+                        "requirement": requirement,
+                        "constraint": constraint,
+                        "marker": marker,
+                    }
+                )
+
+            def add_poetry_root(name: str, spec: Any, scope: str) -> None:
+                marker = ""
+                if isinstance(spec, dict):
+                    version = str(spec.get("version") or "*")
+                    marker = str(spec.get("python") or spec.get("markers") or "")
+                else:
+                    version = str(spec)
+                add_root(f"{name}{version}", scope, marker)
+
+            project = project_data.get("project", {})
+            if isinstance(project, dict):
+                for raw in project.get("dependencies", []) or []:
+                    if isinstance(raw, str):
+                        add_root(raw, "runtime")
+                optional = project.get("optional-dependencies", {})
+                if isinstance(optional, dict):
+                    for group, requirements in optional.items():
+                        for raw in requirements or []:
+                            if isinstance(raw, str):
+                                add_root(raw, f"optional:{group}")
+
+            tool = project_data.get("tool", {})
+            poetry = tool.get("poetry", {}) if isinstance(tool, dict) else {}
+            if isinstance(poetry, dict):
+                for section, scope in (("dependencies", "runtime"), ("dev-dependencies", "dev")):
+                    dependencies = poetry.get(section, {})
+                    if isinstance(dependencies, dict):
+                        for name, spec in dependencies.items():
+                            if name.lower() != "python":
+                                add_poetry_root(name, spec, scope)
+                groups = poetry.get("group", {})
+                if isinstance(groups, dict):
+                    for group_name, group_data in groups.items():
+                        dependencies = (
+                            group_data.get("dependencies", {})
+                            if isinstance(group_data, dict)
+                            else {}
+                        )
+                        if isinstance(dependencies, dict):
+                            for name, spec in dependencies.items():
+                                if name.lower() != "python":
+                                    add_poetry_root(name, spec, f"dev:{group_name}")
+        else:
+            self.result.warnings.append(
+                f"Poetry lockfile {path} has no sibling pyproject.toml; directness is unavailable"
+            )
+
+        packages: dict[tuple[str, str], dict[str, Any]] = {}
+        packages_by_name: dict[str, list[dict[str, Any]]] = {}
+        for raw in raw_packages:
+            if not isinstance(raw, dict):
+                continue
+            raw_name, raw_version = raw.get("name"), raw.get("version")
+            if not isinstance(raw_name, str) or not isinstance(raw_version, str):
+                continue
+            name = normalize_pypi(raw_name)
+            key = (name, raw_version)
+            package = packages.get(key)
+            if package is None:
+                package = {
+                    "key": key,
+                    "name": name,
+                    "version": raw_version,
+                    "dependencies": {},
+                    "groups": set(),
+                    "optional": bool(raw.get("optional", False)),
+                    "python_versions": str(raw.get("python-versions") or ""),
+                }
+                packages[key] = package
+                packages_by_name.setdefault(name, []).append(package)
+            dependencies = raw.get("dependencies")
+            if isinstance(dependencies, dict):
+                package["dependencies"].update(dependencies)
+            groups = raw.get("groups")
+            if isinstance(groups, list):
+                package["groups"].update(str(group) for group in groups)
+            elif raw.get("category"):
+                package["groups"].add(str(raw["category"]))
+
+        if not packages:
+            self.result.warnings.append(f"No valid package entries found in Poetry lockfile {path}")
+            return
+        self._parsed_poetry_lock_dirs.add(str(PurePosixPath(path).parent))
+
+        def resolve(name: str, constraint: str | None) -> dict[str, Any] | None:
+            candidates = packages_by_name.get(normalize_pypi(name), [])
+            return _select_poetry_package(candidates, constraint)
+
+        direct_scopes: dict[tuple[str, str], str] = {}
+        direct_requirements: dict[tuple[str, str], str] = {}
+        direct_markers: dict[tuple[str, str], str] = {}
+        root_keys: list[tuple[str, str]] = []
+        unresolved_roots = 0
+        for name, specs in root_specs.items():
+            for spec in specs:
+                selected = resolve(name, spec["constraint"])
+                if selected is None:
+                    unresolved_roots += 1
+                    continue
+                selected_key: tuple[str, str] = selected["key"]
+                direct_scopes[selected_key] = spec["scope"]
+                direct_requirements[selected_key] = spec["requirement"]
+                if spec["marker"]:
+                    direct_markers[selected_key] = spec["marker"]
+                if selected_key not in root_keys:
+                    root_keys.append(selected_key)
+        if unresolved_roots:
+            self.result.warnings.append(
+                f"{unresolved_roots} direct Poetry dependencies in {pyproject_path} "
+                "could not be matched unambiguously to the lockfile"
+            )
+
+        adjacency: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        ambiguous_edges = 0
+        for key, package in packages.items():
+            raw_dependencies = package["dependencies"]
+            children: list[tuple[str, str]] = []
+            if isinstance(raw_dependencies, dict):
+                for dep_name, raw_constraint in list(raw_dependencies.items())[:500]:
+                    constraint = (
+                        raw_constraint.get("version")
+                        if isinstance(raw_constraint, dict)
+                        else raw_constraint
+                    )
+                    constraint = str(constraint) if constraint is not None else None
+                    resolved_child = resolve(str(dep_name), constraint)
+                    if resolved_child is not None and resolved_child["key"] not in children:
+                        children.append(resolved_child["key"])
+                    elif packages_by_name.get(normalize_pypi(str(dep_name))):
+                        ambiguous_edges += 1
+            adjacency[key] = children
+
+        chains: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        queue: list[tuple[str, str]] = []
+        for key in root_keys:
+            if key not in chains:
+                chains[key] = [key]
+                queue.append(key)
+        cursor = 0
+        while cursor < len(queue):
+            current = queue[cursor]
+            cursor += 1
+            for child_key in adjacency.get(current, []):
+                if child_key in chains:
+                    continue
+                chains[child_key] = [*chains[current], child_key]
+                queue.append(child_key)
+        if ambiguous_edges:
+            self.result.warnings.append(
+                f"{ambiguous_edges} Poetry dependency edges in {path} had ambiguous locked versions"
+            )
+
+        for key, package in sorted(packages.items()):
+            direct = key in direct_scopes
+            path_complete = key in chains
+            chain_keys = chains.get(key, [key])
+            chain = [
+                f"{packages[chain_key]['name']}@{packages[chain_key]['version']}"
+                for chain_key in chain_keys
+            ]
+            groups = sorted(package["groups"])
+            if direct:
+                scope = direct_scopes[key]
+            elif "main" in groups or not groups:
+                scope = "runtime"
+            elif "dev" in groups or any(group not in {"main", "dev"} for group in groups):
+                scope = "dev"
+            else:
+                scope = "runtime"
+            metadata: dict[str, Any] = {
+                "chain": chain,
+                "resolved": True,
+                "dependency_path_complete": path_complete,
+                "groups": groups,
+                "optional": package["optional"],
+                "python_versions": package["python_versions"],
+            }
+            if key in direct_markers:
+                metadata["marker"] = direct_markers[key]
+            self._add(
+                "PyPI",
+                package["name"],
+                package["version"],
+                direct_requirements.get(key),
+                direct,
+                scope,
+                path,
+                depth=max(0, len(chain) - 1),
+                metadata=metadata,
+            )
     def _parse_pipfile(self, path: str, text: str) -> None:
         data = tomllib.loads(text)
         for section, scope in (("packages", "runtime"), ("dev-packages", "dev")):
@@ -620,7 +944,7 @@ class ManifestParser:
 
 def parse_manifests(files: dict[str, str]) -> ParseResult:
     """Parse all supported manifests. ``files`` maps repository-relative paths to text."""
-    unsupported_lockfiles = {"yarn.lock", "pnpm-lock.yaml", "poetry.lock"}
+    unsupported_lockfiles = {"yarn.lock", "pnpm-lock.yaml"}
     limited: dict[str, str] = {}
     for path, text in files.items():
         name = PurePosixPath(path).name

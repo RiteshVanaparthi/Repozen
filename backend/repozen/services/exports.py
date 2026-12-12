@@ -8,6 +8,7 @@ import io
 import json
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from repozen.serializers import iso
 
@@ -17,10 +18,19 @@ MAX_PDF_FINDINGS = 400
 
 def _cell(value: Any) -> str:
     text = "" if value is None else str(value)
-    # Mitigate spreadsheet formula injection.
-    if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+    # Remove NULs before inspecting the prefix: otherwise a leading NUL can
+    # hide a formula marker that becomes the first character in the CSV cell.
+    text = text.replace("\x00", "")
+    # Spreadsheet applications may ignore whitespace, line breaks, or a BOM
+    # before a formula marker. Quote both direct and disguised prefixes.
+    formula_probe = text.lstrip()
+    while formula_probe.startswith("\ufeff"):
+        formula_probe = formula_probe[1:].lstrip()
+    if text.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) or formula_probe.startswith(
+        ("=", "+", "-", "@")
+    ):
         text = "'" + text
-    return text.replace("\x00", "")
+    return text
 
 
 def finding_rows(findings: list, repository_names: dict[str, str]) -> list[dict[str, Any]]:
@@ -102,6 +112,21 @@ SARIF_LEVEL = {
 }
 
 
+def _sarif_line(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        line = value
+    elif isinstance(value, str) and value.strip().isdecimal():
+        try:
+            line = int(value.strip())
+        except (ValueError, OverflowError):
+            return None
+    else:
+        return None
+    return line if 1 <= line <= 2_147_483_647 else None
+
+
 def render_sarif(
     rows: list[dict[str, Any]], provenance: dict[str, Any] | None = None
 ) -> bytes:
@@ -120,13 +145,16 @@ def render_sarif(
                 rule["help"] = {"text": str(row["remediation"])[:4000]}
             rules[rule_key] = rule
         region: dict[str, Any] = {}
-        if row.get("start_line"):
-            region["startLine"] = int(row["start_line"])
-        if row.get("end_line"):
-            region["endLine"] = int(row["end_line"])
+        start_line = _sarif_line(row.get("start_line"))
+        end_line = _sarif_line(row.get("end_line"))
+        if start_line is not None:
+            region["startLine"] = start_line
+        if end_line is not None and start_line is not None and end_line >= start_line:
+            region["endLine"] = end_line
         physical: dict[str, Any] = {}
         if row.get("path"):
-            physical["artifactLocation"] = {"uri": str(row["path"]).replace("\\", "/")}
+            path = str(row["path"]).replace("\\", "/")
+            physical["artifactLocation"] = {"uri": quote(path, safe="/-._~")}
         if region:
             physical["region"] = region
         result: dict[str, Any] = {
