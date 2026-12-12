@@ -1,5 +1,11 @@
 export type Role = "owner" | "admin" | "developer" | "viewer";
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
+
+export interface NotificationPreferences {
+  notify_severity: Severity;
+  email_enabled: boolean;
+  email_configured: boolean;
+}
 export type FindingStatus =
   | "open"
   | "in_review"
@@ -402,7 +408,7 @@ export interface InvitationItem {
   accepted_at: string | null;
   created_at: string;
   invite_url?: string | null;
-  email_delivery?: "sent" | "failed" | "not_configured" | null;
+  email_delivery?: "queued" | "sent" | "failed" | "cancelled" | "not_configured" | null;
 }
 
 export interface AuditLogItem {

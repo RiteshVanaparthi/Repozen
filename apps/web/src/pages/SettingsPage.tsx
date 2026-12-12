@@ -9,7 +9,9 @@ import type {
   AuthSessionItem,
   GitHubIntegrationStatus,
   InvitationItem,
+  NotificationPreferences,
   Role,
+  Severity,
   WorkspaceMemberItem,
 } from "../types/api";
 import {
@@ -21,7 +23,7 @@ import {
 } from "../components/ui";
 import { formatDate } from "../lib/utils";
 
-type SettingsTab = "general" | "members" | "github" | "ai" | "audit" | "account";
+type SettingsTab = "general" | "members" | "github" | "ai" | "audit" | "notifications" | "account";
 
 export function SettingsPage() {
   const { activeWorkspace, canManage, refreshAuth } = useAuth();
@@ -61,6 +63,10 @@ export function SettingsPage() {
   // Account
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
+
+  // Personal notification preferences
+  const [notificationSeverity, setNotificationSeverity] = useState<Severity>("high");
+  const [emailNotifications, setEmailNotifications] = useState(false);
 
   const wsQuery = useQuery<{
     name: string;
@@ -138,6 +144,19 @@ export function SettingsPage() {
     enabled: tab === "account",
   });
 
+  const notificationPreferencesQuery = useQuery<NotificationPreferences>({
+    queryKey: ["notifications", "settings"],
+    queryFn: () => apiFetch("/notifications/settings"),
+    enabled: tab === "notifications",
+  });
+
+  useEffect(() => {
+    if (notificationPreferencesQuery.data) {
+      setNotificationSeverity(notificationPreferencesQuery.data.notify_severity);
+      setEmailNotifications(notificationPreferencesQuery.data.email_enabled);
+    }
+  }, [notificationPreferencesQuery.data]);
+
   const saveGeneral = useMutation({
     mutationFn: async () => {
       await apiFetch(`/workspaces/${wsId}`, {
@@ -175,7 +194,9 @@ export function SettingsPage() {
       setNotice(
         inv.email_delivery === "failed"
           ? `Invitation email to ${inv.email} could not be delivered. You can try again.`
-          : inv.email_delivery === "sent"
+          : inv.email_delivery === "queued"
+            ? `Invitation email queued for ${inv.email}. Delivery will retry automatically if needed.`
+            : inv.email_delivery === "sent"
             ? `Invitation email sent to ${inv.email}.`
             : `Invitation created for ${inv.email}.`,
       );
@@ -274,6 +295,23 @@ export function SettingsPage() {
     onError: (e: unknown) => setErrMsg(e instanceof Error ? e.message : "Password change failed"),
   });
 
+  const saveNotificationPreferences = useMutation({
+    mutationFn: () =>
+      apiFetch<NotificationPreferences>("/notifications/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          notify_severity: notificationSeverity,
+          email_enabled: emailNotifications,
+        }),
+      }),
+    onSuccess: (preferences) => {
+      setErrMsg("");
+      setNotice("Notification preferences saved.");
+      queryClient.setQueryData(["notifications", "settings"], preferences);
+    },
+    onError: (e: unknown) => setErrMsg(e instanceof Error ? e.message : "Failed to save preferences"),
+  });
+
   return (
     <div className="space-y-5">
       <div>
@@ -291,6 +329,7 @@ export function SettingsPage() {
             ["github", "GitHub Integration"],
             ["ai", "AI & Privacy"],
             ["audit", "Audit Logs"],
+            ["notifications", "Notifications"],
             ["account", "Account & Sessions"],
           ] as [SettingsTab, string][]
         ).map(([key, label]) => (
@@ -481,8 +520,13 @@ export function SettingsPage() {
                         <span>
                           {inv.email} ({inv.role})
                         </span>
-                        <span className="text-slate-500">
-                          {inv.accepted_at ? "Accepted" : `Expires ${formatDate(inv.expires_at)}`}
+                        <span className="text-right text-slate-500">
+                          <span className="block">
+                            {inv.accepted_at ? "Accepted" : `Expires ${formatDate(inv.expires_at)}`}
+                          </span>
+                          {inv.email_delivery && (
+                            <span className="block">Email {inv.email_delivery}</span>
+                          )}
                         </span>
                       </li>
                     ))}
@@ -712,6 +756,56 @@ export function SettingsPage() {
                 ))}
               </tbody>
             </table>
+          )}
+        </Card>
+      )}
+
+      {tab === "notifications" && (
+        <Card className="max-w-xl space-y-4 p-5 text-xs">
+          {notificationPreferencesQuery.isLoading ? (
+            <LoadingBlock label="Loading notification preferences..." />
+          ) : (
+            <>
+              <div>
+                <label htmlFor="notification-severity" className="mb-1 block font-medium">
+                  Notify me about findings at or above
+                </label>
+                <select
+                  id="notification-severity"
+                  value={notificationSeverity}
+                  onChange={(event) => setNotificationSeverity(event.target.value as Severity)}
+                  className="rounded border border-slate-300 bg-white px-2 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                  <option value="info">Info</option>
+                </select>
+              </div>
+              <div>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={emailNotifications}
+                    disabled={!notificationPreferencesQuery.data?.email_configured && !emailNotifications}
+                    onChange={(event) => setEmailNotifications(event.target.checked)}
+                  />
+                  <span>Email me when new findings meet this severity.</span>
+                </label>
+                <p className="mt-1 text-slate-500">
+                  {notificationPreferencesQuery.data?.email_configured
+                    ? "Delivery is queued securely and retried automatically if the mail server is unavailable."
+                    : "Email delivery is not configured for this Repozen deployment."}
+                </p>
+              </div>
+              <Button
+                onClick={() => saveNotificationPreferences.mutate()}
+                disabled={saveNotificationPreferences.isPending}
+              >
+                Save notification preferences
+              </Button>
+            </>
           )}
         </Card>
       )}
