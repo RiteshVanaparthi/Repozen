@@ -24,5 +24,6 @@
 
 ## 5. Account Recovery & Invitations
 - Request a password reset from **Reset password**. When SMTP is configured, Repozen sends a single-use link that expires after one hour; the API response does not include the token.
-- Workspace administrators invite members from **Settings -> Members**. With SMTP configured, invitations are emailed and expire after seven days. A failed SMTP delivery revokes the undelivered invitation so it can be safely retried.
+- Workspace administrators invite members from **Settings -> Members**. With SMTP configured, invitations are queued for delivery and expire after seven days. Delivery retries automatically; revoking or accepting an invitation discards an unsent message.
+- Set finding severity and opt-in email delivery from **Settings -> Notifications**. Email notifications follow the selected severity and retry automatically when the mail relay is temporarily unavailable.
 - Development environments without SMTP can expose the reset or invitation link for testing. Production requires a configured TLS-protected SMTP relay.
