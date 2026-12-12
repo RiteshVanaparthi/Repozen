@@ -67,7 +67,11 @@ def test_password_reset_sends_link_without_returning_token(
             public_web_url="https://repozen.example.com",
         ),
     )
-    monkeypatch.setattr(auth_api, "send_transactional_email", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(
+        auth_api,
+        "queue_transactional_email",
+        lambda _db, **kwargs: sent.append(kwargs),
+    )
 
     response = client.post(
         "/api/v1/auth/password-reset/request", json={"email": "mail-reset@example.com"}

@@ -9,6 +9,7 @@ from repozen import worker
 
 def test_recover_queued_jobs_dispatches_every_database_job(monkeypatch) -> None:
     job_ids = ["job-a", "job-b"]
+    from repozen.services import email_outbox
 
     class FakeDatabase:
         def scalars(self, _statement):
@@ -24,6 +25,7 @@ def test_recover_queued_jobs_dispatches_every_database_job(monkeypatch) -> None:
     dispatched: list[str] = []
     monkeypatch.setattr(worker, "session_scope", fake_session_scope)
     monkeypatch.setattr(worker, "dispatch_job", dispatched.append)
+    monkeypatch.setattr(email_outbox, "recover_due_email_outbox", lambda: 0)
 
     assert worker.recover_queued_jobs() == 2
     assert dispatched == job_ids

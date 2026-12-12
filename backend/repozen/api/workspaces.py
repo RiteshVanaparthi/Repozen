@@ -14,6 +14,7 @@ from repozen.errors import bad_request, forbidden, not_found
 from repozen.logging_setup import get_logger
 from repozen.models import (
     AuditLog,
+    EmailOutbox,
     Finding,
     Invitation,
     Repository,
@@ -44,7 +45,7 @@ from repozen.services.auth import (
     accept_invitation,
     create_invitation,
 )
-from repozen.services.email import EmailDeliveryError, send_transactional_email
+from repozen.services.email_outbox import cancel_pending_email, queue_transactional_email
 from repozen.services.workspaces import create_workspace
 from repozen.storage import remove_repository_data
 
@@ -341,7 +342,31 @@ def list_invitations(
         .where(Invitation.workspace_id == workspace_id)
         .order_by(Invitation.created_at.desc())
     ).all()
-    return [invitation_dict(inv) for inv in invitations]
+    delivery_by_invitation: dict[str, str] = {}
+    invitation_ids = [inv.id for inv in invitations]
+    if invitation_ids:
+        deliveries = db.scalars(
+            select(EmailOutbox)
+            .where(
+                EmailOutbox.purpose == "invitation",
+                EmailOutbox.related_id.in_(invitation_ids),
+            )
+            .order_by(EmailOutbox.created_at.desc())
+        ).all()
+        for delivery in deliveries:
+            if delivery.related_id and delivery.related_id not in delivery_by_invitation:
+                if delivery.status == "sent":
+                    delivery_by_invitation[delivery.related_id] = "sent"
+                elif delivery.status == "dead":
+                    delivery_by_invitation[delivery.related_id] = "failed"
+                elif delivery.status == "cancelled":
+                    delivery_by_invitation[delivery.related_id] = "cancelled"
+                else:
+                    delivery_by_invitation[delivery.related_id] = "queued"
+    return [
+        invitation_dict(inv, email_delivery=delivery_by_invitation.get(inv.id, "not_configured"))
+        for inv in invitations
+    ]
 
 
 @router.post(
@@ -375,47 +400,31 @@ def invite_member(
         metadata={"email": invitation.email, "role": invitation.role},
         ip_address=client_ip(request),
     )
-    db.commit()
     invite_url = None
     settings = get_settings()
     delivery_status = "not_configured"
-    delivery_failed = False
     if settings.email_configured:
         mail_invite_url = f"{settings.public_web_url}/accept-invite?token={token}"
         role_label = invitation.role.value if isinstance(invitation.role, Role) else invitation.role
-        try:
-            send_transactional_email(
-                to=invitation.email,
-                subject=f"Invitation to join {access.workspace.name} on Repozen",
-                body=(
-                    f"You have been invited to join {access.workspace.name} "
-                    f"on Repozen as a {role_label}.\n\n"
-                    f"Accept the invitation within seven days:\n{mail_invite_url}\n\n"
-                    "If you were not expecting this invitation, you can ignore this message."
-                ),
-            )
-            delivery_status = "sent"
-        except EmailDeliveryError:
-            delivery_status = "failed"
-            delivery_failed = True
-            logger.warning("Workspace invitation email delivery failed")
+        queue_transactional_email(
+            db,
+            to=invitation.email,
+            subject=f"Invitation to join {access.workspace.name} on Repozen",
+            body=(
+                f"You have been invited to join {access.workspace.name} "
+                f"on Repozen as a {role_label}.\n\n"
+                f"Accept the invitation within seven days:\n{mail_invite_url}\n\n"
+                "If you were not expecting this invitation, you can ignore this message."
+            ),
+            purpose="invitation",
+            workspace_id=workspace_id,
+            related_id=invitation.id,
+        )
+        delivery_status = "queued"
     elif settings.expose_tokens:
         invite_url = f"{settings.public_web_url}/accept-invite?token={token}"
-    response = invitation_dict(invitation, invite_url)
-    response["email_delivery"] = delivery_status
-    if delivery_failed:
-        db.delete(invitation)
-        record_audit(
-            db,
-            workspace_id=workspace_id,
-            actor=context.user,
-            action="invitation.email_delivery_failed",
-            target_type="invitation",
-            target_id=invitation.id,
-            metadata={"role": invitation.role},
-            ip_address=client_ip(request),
-        )
-        db.commit()
+    response = invitation_dict(invitation, invite_url, delivery_status)
+    db.commit()
     return response
 
 
@@ -431,6 +440,7 @@ def revoke_invitation(
     invitation = db.get(Invitation, invitation_id)
     if not invitation or invitation.workspace_id != workspace_id:
         raise not_found("Invitation")
+    cancel_pending_email(db, purpose="invitation", related_id=invitation.id)
     db.delete(invitation)
     record_audit(
         db,

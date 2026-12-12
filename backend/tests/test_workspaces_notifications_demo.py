@@ -94,6 +94,29 @@ def test_workspace_crud_settings_audit_and_notifications(client: TestClient) -> 
     )
 
 
+def test_notification_settings_report_email_configuration(client: TestClient, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from repozen.api import notifications as notification_api
+
+    register(client, email="preference@example.com", name="Preference User")
+    monkeypatch.setattr(
+        notification_api,
+        "get_settings",
+        lambda: SimpleNamespace(email_configured=True),
+    )
+    settings = client.get(f"{API}/notifications/settings")
+    assert settings.status_code == 200
+    assert settings.json()["email_configured"] is True
+    updated = client.put(
+        f"{API}/notifications/settings",
+        json={"notify_severity": "medium", "email_enabled": True},
+        headers=csrf_headers(client),
+    )
+    assert updated.status_code == 200
+    assert updated.json()["email_enabled"] is True
+    assert updated.json()["notify_severity"] == "medium"
+
 def test_failed_job_retry_preserves_original_and_audits_new_job(
     client: TestClient, monkeypatch
 ) -> None:

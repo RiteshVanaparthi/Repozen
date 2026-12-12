@@ -19,12 +19,7 @@ def send_transactional_email(*, to: str, subject: str, body: str) -> None:
     settings = get_settings()
     if not settings.email_configured:
         raise EmailDeliveryError("Transactional email is not configured")
-    if (
-        any("\r" in value or "\n" in value for value in (to, subject, settings.mail_from))
-        or not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", parseaddr(settings.mail_from)[1])
-        or not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", parseaddr(to)[1])
-    ):
-        raise EmailDeliveryError("Invalid transactional email header")
+    validate_email_headers(to=to, subject=subject, mail_from=settings.mail_from)
     if settings.mail_security == "none" and settings.mail_username:
         raise EmailDeliveryError("SMTP authentication requires TLS")
 
@@ -58,6 +53,19 @@ def send_transactional_email(*, to: str, subject: str, body: str) -> None:
     except Exception:
         # Provider exceptions may include message fragments, addresses, or credentials.
         raise EmailDeliveryError("Transactional email delivery failed") from None
+
+
+def validate_email_headers(*, to: str, subject: str, mail_from: str | None = None) -> None:
+    settings = get_settings()
+    sender = mail_from or settings.mail_from
+    if (
+        any("\r" in value or "\n" in value for value in (to, subject, sender))
+        or not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", parseaddr(sender)[1])
+        or not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", parseaddr(to)[1])
+    ):
+        raise EmailDeliveryError("Invalid transactional email header")
+    if len(to) > 320 or len(subject) > 300:
+        raise EmailDeliveryError("Invalid transactional email header")
 
 
 def _authenticate_and_send(

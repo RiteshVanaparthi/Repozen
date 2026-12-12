@@ -141,6 +141,10 @@ def execute_job(job_id: str) -> None:
                 from repozen.scanners.pipeline import run_scan
 
                 result = run_scan(db, job.payload["scan_id"], ctx=ctx)
+            elif job.type == "deliver_email":
+                from repozen.services.email_outbox import deliver_email_outbox
+
+                result = deliver_email_outbox(db, job.payload["outbox_id"])
             else:
                 raise ValueError(f"Unknown job type: {job.type}")
             ctx.update(100, "Completed")

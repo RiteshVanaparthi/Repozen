@@ -45,6 +45,9 @@ def reset_stale_running_jobs(older_than_minutes: int = 45) -> int:
 
 def recover_queued_jobs() -> int:
     """Reconcile database queued jobs into RQ after a worker/service restart."""
+    from repozen.services.email_outbox import recover_due_email_outbox
+
+    recover_due_email_outbox()
     with session_scope() as db:
         job_ids = db.scalars(select(Job.id).where(Job.status == "queued")).all()
     for job_id in job_ids:
@@ -66,9 +69,18 @@ def _recovery_loop(stop: threading.Event, interval_seconds: int = 60) -> None:
 
 def poll_loop(poll_seconds: float) -> None:
     from repozen.jobs.tasks import execute_job
+    from repozen.services.email_outbox import recover_due_email_outbox
 
     logger.info("Starting database polling worker")
+    last_email_recovery = 0.0
     while True:
+        now = time.monotonic()
+        if now - last_email_recovery >= 60:
+            try:
+                recover_due_email_outbox()
+            except Exception:
+                logger.exception("Email outbox recovery sweep failed")
+            last_email_recovery = now
         with session_scope() as db:
             job = db.scalar(
                 select(Job)
