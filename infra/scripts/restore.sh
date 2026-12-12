@@ -41,4 +41,6 @@ docker compose run --rm --no-deps -T --entrypoint tar api -xzf - -C /app < "${BA
 
 echo "Restarting API and worker to clear stale database connections ..."
 docker compose up -d --no-deps api worker
+echo "Restarting web proxy to refresh the API container address ..."
+docker compose restart web
 echo "Restore completed. Verify API readiness and recovered application data."
