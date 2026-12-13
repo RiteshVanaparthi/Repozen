@@ -40,12 +40,12 @@ npm run dev
 ```
 Open `http://localhost:5173`.
 
-### 3. Docker Compose (Full Production-Like Stack)
+### 3. Docker Compose (Full Stack)
 ```bash
 cp .env.example .env
 docker compose up -d --build
 ```
-Web UI: `http://localhost:8080` · API: `http://localhost:8000`
+Open the web UI at `http://localhost:8080`. The API is available at `http://localhost:8000`.
 
 ---
 
