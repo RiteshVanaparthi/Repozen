@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -41,8 +41,14 @@ export function AppShell() {
   const [wsName, setWsName] = useState("");
   const [wsDesc, setWsDesc] = useState("");
   const [wsError, setWsError] = useState("");
+  const [notificationActionError, setNotificationActionError] = useState("");
 
-  const { data: notifData } = useQuery<{ items: NotificationItem[]; unread: number }>({
+  const {
+    data: notifData,
+    isLoading: notificationsLoading,
+    error: notificationsError,
+    refetch: refetchNotifications,
+  } = useQuery<{ items: NotificationItem[]; unread: number }>({
     queryKey: ["notifications"],
     queryFn: () => apiFetch("/notifications?page_size=15"),
     enabled: Boolean(user),
@@ -51,12 +57,22 @@ export function AppShell() {
 
   const markRead = useMutation({
     mutationFn: (id: string) => apiFetch(`/notifications/${id}/read`, { method: "POST" }),
+    onMutate: () => setNotificationActionError(""),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    onError: (error: unknown) =>
+      setNotificationActionError(
+        error instanceof Error ? error.message : "Could not update this notification.",
+      ),
   });
 
   const markAllRead = useMutation({
     mutationFn: () => apiFetch("/notifications/read-all", { method: "POST" }),
+    onMutate: () => setNotificationActionError(""),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    onError: (error: unknown) =>
+      setNotificationActionError(
+        error instanceof Error ? error.message : "Could not update notifications.",
+      ),
   });
 
   const createWorkspace = useMutation({
@@ -86,6 +102,20 @@ export function AppShell() {
     { to: "/reports", label: "Reports", icon: FileBarChart2 },
     { to: "/settings", label: "Settings", icon: Settings },
   ];
+
+  useEffect(() => {
+    if (!notifOpen) return;
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setNotifOpen(false);
+        document.getElementById("notifications-trigger")?.focus();
+      }
+    };
+
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [notifOpen]);
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-3">
@@ -250,35 +280,67 @@ export function AppShell() {
 
           <div className="relative flex items-center gap-2">
             <button
+              id="notifications-trigger"
               type="button"
               onClick={() => setNotifOpen((prev) => !prev)}
-              aria-label="Notifications"
+              aria-label={
+                unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"
+              }
+              aria-expanded={notifOpen}
+              aria-controls="notification-panel"
               className="relative rounded-md border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Bell className="h-4 w-4" />
               {unreadCount > 0 && (
                 <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                  {unreadCount}
+                  {unreadCount > 99 ? "99+" : unreadCount}
                 </span>
               )}
             </button>
 
-            {notifOpen && (
-              <div className="absolute top-11 right-0 z-30 w-80 rounded-lg border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <section
+              id="notification-panel"
+              aria-label="Notifications"
+              hidden={!notifOpen}
+              className="absolute top-11 right-0 z-30 w-80 rounded-lg border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            >
                 <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
-                  <span className="text-xs font-semibold">Notifications</span>
+                  <h2 className="text-xs font-semibold">Notifications</h2>
                   {unreadCount > 0 && (
                     <button
                       type="button"
                       onClick={() => markAllRead.mutate()}
+                      disabled={markAllRead.isPending}
                       className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
                     >
-                      Mark all read
+                      {markAllRead.isPending ? "Marking..." : "Mark all read"}
                     </button>
                   )}
                 </div>
+                {notificationActionError && (
+                  <p className="mb-2 text-xs text-rose-600 dark:text-rose-400" role="alert">
+                    {notificationActionError}
+                  </p>
+                )}
                 <div className="max-h-72 space-y-2 overflow-y-auto">
-                  {(notifData?.items || []).length === 0 ? (
+                  {notificationsError ? (
+                    <div className="py-2">
+                      <p className="text-xs text-rose-600 dark:text-rose-400" role="alert">
+                        Could not load notifications.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void refetchNotifications()}
+                        className="mt-1 text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : notificationsLoading ? (
+                    <p className="py-4 text-center text-xs text-slate-500" role="status">
+                      Loading notifications...
+                    </p>
+                  ) : (notifData?.items || []).length === 0 ? (
                     <p className="py-4 text-center text-xs text-slate-500">
                       No notifications yet.
                     </p>
@@ -301,6 +363,7 @@ export function AppShell() {
                             <button
                               type="button"
                               onClick={() => markRead.mutate(item.id)}
+                              disabled={markRead.isPending}
                               className="shrink-0 text-[10px] text-indigo-600 hover:underline dark:text-indigo-400"
                             >
                               Read
@@ -314,8 +377,7 @@ export function AppShell() {
                     ))
                   )}
                 </div>
-              </div>
-            )}
+            </section>
           </div>
         </header>
 
