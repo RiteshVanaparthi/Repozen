@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { FolderGit2, ShieldAlert, Table2, Wrench } from "lucide-react";
+import { FolderGit2, RefreshCw, ShieldAlert, Table2, Wrench } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../lib/useAuth";
 import type { FindingStats, Job, Repository, TrendPoint } from "../types/api";
@@ -96,11 +96,26 @@ export function DashboardPage() {
   const repos = reposQuery.data?.items || [];
   const trends = trendsQuery.data?.items || [];
   const jobs = jobsQuery.data?.items || [];
+  const isRefreshing = [
+    statsQuery,
+    reposQuery,
+    trendsQuery,
+    jobsQuery,
+  ].some((query) => query.isFetching);
 
   const severityRows = ["critical", "high", "medium", "low", "info"].map((sev) => ({
     severity: sev,
     count: stats.by_severity[sev] || 0,
   }));
+
+  const refreshDashboard = () => {
+    void Promise.all([
+      statsQuery.refetch(),
+      reposQuery.refetch(),
+      trendsQuery.refetch(),
+      jobsQuery.refetch(),
+    ]);
+  };
 
   return (
     <div className="space-y-6">
@@ -112,6 +127,16 @@ export function DashboardPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={refreshDashboard}
+            disabled={isRefreshing}
+            aria-label="Refresh dashboard data"
+          >
+            <RefreshCw className={`h-3.5 w-3.5${isRefreshing ? " animate-spin" : ""}`} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
+          </Button>
           <Button size="sm" variant="secondary" onClick={() => setTableView((v) => !v)}>
             <Table2 className="h-3.5 w-3.5" />
             <span>{tableView ? "Chart view" : "Table view"}</span>
@@ -221,7 +246,13 @@ export function DashboardPage() {
 
           <Card className="p-4">
             <h2 className="mb-3 text-sm font-semibold">Scan Activity Trends</h2>
-            {trends.length === 0 ? (
+            {trendsQuery.isLoading ? (
+              <p className="py-12 text-center text-xs text-slate-500" role="status">
+                Loading scan activity...
+              </p>
+            ) : trendsQuery.error ? (
+              <ErrorBanner error={trendsQuery.error} onRetry={() => trendsQuery.refetch()} />
+            ) : trends.length === 0 ? (
               <p className="py-12 text-center text-xs text-slate-500">
                 Run scans on your repositories to observe new vs resolved finding trends.
               </p>
@@ -292,7 +323,13 @@ export function DashboardPage() {
         <Card className="p-4">
           <h2 className="mb-3 text-sm font-semibold">Recent Background Jobs</h2>
           {retryError && <p className="mb-2 text-xs text-rose-600" role="alert">{retryError}</p>}
-          {jobs.length === 0 ? (
+          {jobsQuery.isLoading ? (
+            <p className="py-4 text-xs text-slate-500" role="status">
+              Loading recent jobs...
+            </p>
+          ) : jobsQuery.error ? (
+            <ErrorBanner error={jobsQuery.error} onRetry={() => jobsQuery.refetch()} />
+          ) : jobs.length === 0 ? (
             <p className="text-xs text-slate-500">No indexing or scan jobs recorded yet.</p>
           ) : (
             <ul className="divide-y divide-slate-200 text-xs dark:divide-slate-800">
