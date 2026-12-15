@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "../lib/auth";
 import { AppRoutes } from "../App";
+import { AppShell } from "../components/AppShell";
 import { DashboardPage } from "../pages/DashboardPage";
 import { FindingsPage } from "../pages/FindingsPage";
 import { FindingDetailPage } from "../pages/FindingDetailPage";
@@ -174,6 +175,137 @@ describe("Repozen Frontend Component Suite", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
+  });
+
+  it("shows and retries trend failures without blocking the dashboard", async () => {
+    let trendAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/findings/stats")) {
+          return new Response(
+            JSON.stringify({
+              total: 0,
+              active: 0,
+              fixable: 0,
+              by_severity: {},
+              by_status: {},
+              by_category: {},
+              by_scanner: {},
+              by_repository: [],
+              mean_time_to_fix_hours: null,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/repositories")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { id: "r1", full_name: "core/api", status: "ready", languages: {} },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/trends")) {
+          trendAttempts += 1;
+          if (trendAttempts === 1) {
+            return new Response(
+              JSON.stringify({
+                error: { code: "upstream_error", message: "Trend service temporarily unavailable" },
+              }),
+              { status: 503 },
+            );
+          }
+          return new Response(JSON.stringify({ items: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<DashboardPage />);
+    expect(await screen.findByText("Workspace Overview")).toBeInTheDocument();
+    expect(await screen.findByText("Trend service temporarily unavailable")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Trend service temporarily unavailable")).not.toBeInTheDocument();
+    });
+    expect(trendAttempts).toBe(2);
+  });
+
+  it("announces unread notifications and reports failed notification actions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/notifications?page_size=15")) {
+          return new Response(
+            JSON.stringify({
+              unread: 101,
+              items: [
+                {
+                  id: "n1",
+                  type: "scan",
+                  title: "Scan completed",
+                  body: "A scan found new issues.",
+                  level: "info",
+                  link: null,
+                  read_at: null,
+                  created_at: "2026-01-01Z",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/notifications/n1/read")) {
+          return new Response(
+            JSON.stringify({
+              error: { code: "server_error", message: "Notification update failed" },
+            }),
+            { status: 500 },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<AppShell />);
+    const trigger = await screen.findByRole("button", { name: "Notifications, 101 unread" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("99+")).toBeInTheDocument();
+
+    await userEvent.click(trigger);
+    expect(screen.getByRole("region", { name: "Notifications" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Read" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Notification update failed");
+
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
   it("renders findings inbox and masked secret detail safely", async () => {
