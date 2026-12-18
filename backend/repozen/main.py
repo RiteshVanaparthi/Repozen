@@ -247,7 +247,7 @@ def create_app() -> FastAPI:
             "docs": "/docs" if not settings.is_production else None,
             "health": "/healthz",
         }
-
+ 
     app.include_router(auth_routes.router, prefix=settings.api_prefix)
     app.include_router(workspace_routes.router, prefix=settings.api_prefix)
     app.include_router(workspace_routes.public_router, prefix=settings.api_prefix)
