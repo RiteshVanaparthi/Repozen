@@ -167,7 +167,13 @@ describe("Repozen Frontend Component Suite", () => {
     expect(screen.getByText("4.5h")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /Table view/i }));
-    expect(screen.getByRole("table")).toBeInTheDocument();
+    const severityTable = screen.getByRole("table");
+    expect(severityTable).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /critical 1/i })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /high 2/i })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Chart view/i }));
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+
     await userEvent.click(await screen.findByRole("button", { name: "Retry run scan job" }));
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith(
