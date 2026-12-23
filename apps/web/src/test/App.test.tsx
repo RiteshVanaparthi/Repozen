@@ -165,6 +165,10 @@ describe("Repozen Frontend Component Suite", () => {
     renderWithRouter(<DashboardPage />);
     expect(await screen.findByText("Workspace Overview")).toBeInTheDocument();
     expect(screen.getByText("4.5h")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Security summary" })).toHaveTextContent(
+      /1 critical.*2 high findings need attention/,
+    );
+    expect(screen.getByText("Review recommended")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /Table view/i }));
     const severityTable = screen.getByRole("table");

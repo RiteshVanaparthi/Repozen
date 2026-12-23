@@ -12,7 +12,15 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { FolderGit2, RefreshCw, ShieldAlert, Table2, Wrench } from "lucide-react";
+import {
+  ArrowUpRight,
+  FolderGit2,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Table2,
+  Wrench,
+} from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../lib/useAuth";
 import type { FindingStats, Job, Repository, TrendPoint } from "../types/api";
@@ -96,6 +104,9 @@ export function DashboardPage() {
   const repos = reposQuery.data?.items || [];
   const trends = trendsQuery.data?.items || [];
   const jobs = jobsQuery.data?.items || [];
+  const criticalFindings = stats.by_severity.critical || 0;
+  const highFindings = stats.by_severity.high || 0;
+  const hasPriorityFindings = criticalFindings + highFindings > 0;
   const isRefreshing = [
     statsQuery,
     reposQuery,
@@ -147,9 +158,65 @@ export function DashboardPage() {
         </div>
       </div>
 
+      <section
+        aria-label="Security summary"
+        className="relative isolate overflow-hidden rounded-xl border border-indigo-200/80 bg-gradient-to-br from-white via-indigo-50 to-violet-100/70 p-5 shadow-sm dark:border-indigo-400/15 dark:from-slate-900 dark:via-indigo-950/50 dark:to-slate-900 sm:p-6"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-10 -top-20 h-52 w-52 rounded-full bg-indigo-400/10 blur-3xl"
+        />
+        <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-4">
+            <div
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                hasPriorityFindings
+                  ? "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300"
+                  : "bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300"
+              }`}
+            >
+              {hasPriorityFindings ? (
+                <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+              )}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold">Security snapshot</h2>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                    hasPriorityFindings
+                      ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                      : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                  }`}
+                >
+                  {hasPriorityFindings ? "Review recommended" : "No urgent findings"}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {hasPriorityFindings
+                  ? `${criticalFindings} critical · ${highFindings} high findings need attention.`
+                  : "No critical or high severity findings reported."}
+                <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+                  {stats.active} active findings across {repos.length}{" "}
+                  {repos.length === 1 ? "repository" : "repositories"}.
+                </span>
+              </p>
+            </div>
+          </div>
+          <Link to="/findings" className="shrink-0">
+            <Button size="sm" className="w-full sm:w-auto">
+              Review findings
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </Link>
+        </div>
+      </section>
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="p-4">
+        <Card className="border-t-2 border-t-indigo-500 p-4 transition-shadow hover:shadow-md">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Repositories</span>
             <FolderGit2 className="h-4 w-4 text-indigo-500" />
@@ -160,7 +227,7 @@ export function DashboardPage() {
           </p>
         </Card>
 
-        <Card className="p-4">
+        <Card className="border-t-2 border-t-rose-500 p-4 transition-shadow hover:shadow-md">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Active Findings</span>
             <ShieldAlert className="h-4 w-4 text-rose-500" />
@@ -171,7 +238,7 @@ export function DashboardPage() {
           </p>
         </Card>
 
-        <Card className="p-4">
+        <Card className="border-t-2 border-t-emerald-500 p-4 transition-shadow hover:shadow-md">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Fixable Active</span>
             <Wrench className="h-4 w-4 text-emerald-500" />
@@ -182,7 +249,7 @@ export function DashboardPage() {
           </p>
         </Card>
 
-        <Card className="p-4">
+        <Card className="border-t-2 border-t-sky-500 p-4 transition-shadow hover:shadow-md">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Mean Time to Fix</span>
           </div>
