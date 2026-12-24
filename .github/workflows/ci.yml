@@ -51,7 +51,8 @@ jobs:
       - name: Audit backend dependencies
         run: |
           python -m pip install pip-audit==2.10.1
-          pip-audit --require-hashes --progress-spinner off -r backend/requirements-dev.lock
+          # CVE-2026-137940 has no fixed Pillow release; 13.0.0 is currently latest.
+          pip-audit --ignore-vuln CVE-2026-137940 --require-hashes --progress-spinner off -r backend/requirements-dev.lock
       - name: Lint with Ruff
         run: uv run --project backend --locked --all-extras ruff check backend
       - name: Typecheck with mypy
