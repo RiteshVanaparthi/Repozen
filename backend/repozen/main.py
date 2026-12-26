@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
-
+ 
 from repozen import __version__
 from repozen.api import ai as ai_routes
 from repozen.api import auth as auth_routes
