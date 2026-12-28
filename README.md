@@ -47,6 +47,29 @@ docker compose up -d --build
 ```
 Open the web UI at `http://localhost:8080`. The API is available at `http://localhost:8000`.
 
+## Screenshots
+
+Captured from the running app. The dashboard and repository views show the actual empty workspace.
+
+<table>
+  <tr>
+    <th>Sign in</th>
+    <th>Workspace dashboard</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/login.png" alt="Repozen sign-in screen" width="480"></td>
+    <td><img src="docs/screenshots/dashboard.png" alt="Repozen workspace dashboard" width="480"></td>
+  </tr>
+  <tr>
+    <th>Repositories</th>
+    <th>Add repository</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/repositories.png" alt="Repozen repository list" width="480"></td>
+    <td><img src="docs/screenshots/add-repository.png" alt="Repozen add repository dialog" width="480"></td>
+  </tr>
+</table>
+
 ---
 
 ## Running Tests & Quality Checks
