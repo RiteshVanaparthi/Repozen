@@ -11,9 +11,12 @@ function AuthLayout({ title, subtitle, children }: { title: string; subtitle: st
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-slate-950">
       <div className="w-full max-w-md space-y-5">
         <div className="text-center">
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-indigo-600 font-mono text-base font-bold text-white shadow-sm">
-            RZ
-          </div>
+          <img
+            src="/repozen-mark.svg"
+            alt=""
+            aria-hidden="true"
+            className="mx-auto mb-3 h-11 w-11"
+          />
           <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             {title}
           </h1>

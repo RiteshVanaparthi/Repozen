@@ -7,12 +7,12 @@ Repozen is an AI-assisted repository intelligence and application security platf
 > **Naming note:** *Repozen* is a working project name. Perform trademark and domain clearance before commercial publication.
 
 ---
- 
+
 ## Key Capabilities
 
 - **Safe Repository Onboarding:** Upload `.zip` archives or connect GitHub repositories (fetched via tarball API — never executes repository lifecycle scripts, build steps, or Git hooks). Path traversal, symlinks, special files, and zip bombs are rejected during ingestion.
 - **Codebase Intelligence:** Asynchronous indexing with Tree-sitter AST symbol & import extraction (plus regex fallback), full-text code search, directory tree, syntax/line-numbered file viewer, and deterministic architecture summaries.
-- **Dependency Intelligence:** Parses `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`, queries OSV advisories with bounded TTL caching, builds `DependencyEdge` introduction paths, and separates outdated packages from vulnerabilities. 
+- **Dependency Intelligence:** Parses `package-lock.json` (v1/v2/v3), `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`, queries OSV advisories with bounded TTL caching, builds `DependencyEdge` introduction paths, and separates outdated packages from vulnerabilities.
 - **Secret & Static Analysis Scanning:** Integrates **Gitleaks** and **Semgrep** (using pinned local rules) with transparent fallback to built-in rulesets when binaries are unavailable. Secret values are masked in UI, logs, notifications, and exports.
 - **Unified Findings Workflow & Reports:** Stable SHA-256 fingerprints, auto-fixed & reopen-on-return lifecycle, explainable priority scoring, bulk triage, comments, time-bounded suppressions, scan comparison, and CSV/JSON/SARIF 2.1.0/HTML/PDF exports with full scan provenance.
 - **Privacy-First AI Assistance:** Optional AI layer (local Ollama or opt-in HTTPS OpenAI-compatible). External AI is off by default, requires explicit workspace opt-in + disclosure acknowledgement, redacts outbound payloads, supports payload preview (`preview_only`), guards against insufficient evidence, and validates proposed unified diffs without ever auto-applying changes.
@@ -46,6 +46,29 @@ cp .env.example .env
 docker compose up -d --build
 ```
 Open the web UI at `http://localhost:8080`. The API is available at `http://localhost:8000`.
+
+## Screenshots
+
+Captured from the running app. The dashboard and repository views show the actual empty workspace.
+
+<table>
+  <tr>
+    <th>Sign in</th>
+    <th>Workspace dashboard</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/login.png" alt="Repozen sign-in screen" width="480"></td>
+    <td><img src="docs/screenshots/dashboard.png" alt="Repozen workspace dashboard" width="480"></td>
+  </tr>
+  <tr>
+    <th>Repositories</th>
+    <th>Add repository</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/repositories.png" alt="Repozen repository list" width="480"></td>
+    <td><img src="docs/screenshots/add-repository.png" alt="Repozen add repository dialog" width="480"></td>
+  </tr>
+</table>
 
 ---
 

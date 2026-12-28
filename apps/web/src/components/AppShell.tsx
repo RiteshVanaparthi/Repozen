@@ -122,9 +122,7 @@ export function AppShell() {
       <div className="space-y-4">
         <div className="flex items-center justify-between px-2 pt-1">
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-600 font-mono text-sm font-bold text-white">
-              RZ
-            </div>
+            <img src="/repozen-mark.svg" alt="" aria-hidden="true" className="h-8 w-8 shrink-0" />
             <div>
               <div className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
                 Repozen

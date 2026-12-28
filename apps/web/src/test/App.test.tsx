@@ -33,6 +33,38 @@ describe("Repozen Frontend Component Suite", () => {
     localStorage.clear();
   });
 
+  it("toggles and persists the selected color theme", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [], unread: 0 }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<AppShell />);
+    const toggle = await screen.findByRole("button", { name: "Toggle color theme" });
+    expect(document.documentElement).toHaveClass("dark");
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(document.documentElement).not.toHaveClass("dark"));
+    expect(toggle).toHaveTextContent("Dark");
+    expect(localStorage.getItem("repozen_theme")).toBe("light");
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
+    expect(localStorage.getItem("repozen_theme")).toBe("dark");
+  });
+
   it("redirects unauthenticated users to login and allows sign in", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
