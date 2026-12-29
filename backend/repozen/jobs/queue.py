@@ -48,10 +48,11 @@ def create_job(
     repository_id: str | None = None,
     created_by_id: str | None = None,
     message: str = "Queued",
+    dedupe_key: str | None = None,
     dedupe: bool = True,
 ) -> tuple[Job, bool]:
     if dedupe and repository_id:
-        existing = db.scalar(
+        existing_jobs = db.scalars(
             select(Job)
             .where(
                 Job.repository_id == repository_id,
@@ -59,12 +60,16 @@ def create_job(
                 Job.status.in_(["queued", "running"]),
             )
             .order_by(Job.created_at.desc())
-        )
-        if existing:
-            return existing, False
+        ).all()
+        for existing in existing_jobs:
+            if dedupe_key is None or (existing.payload or {}).get("_dedupe_key") == dedupe_key:
+                return existing, False
+    job_payload = dict(payload)
+    if dedupe_key is not None:
+        job_payload["_dedupe_key"] = dedupe_key
     job = Job(
         type=job_type,
-        payload=payload,
+        payload=job_payload,
         workspace_id=workspace_id,
         repository_id=repository_id,
         created_by_id=created_by_id,
@@ -156,6 +161,7 @@ def enqueue_job(
     repository_id: str | None = None,
     created_by_id: str | None = None,
     message: str = "Queued",
+    dedupe_key: str | None = None,
     dedupe: bool = True,
 ) -> Job:
     job, created = create_job(
@@ -166,6 +172,7 @@ def enqueue_job(
         repository_id=repository_id,
         created_by_id=created_by_id,
         message=message,
+        dedupe_key=dedupe_key,
         dedupe=dedupe,
     )
     db.commit()

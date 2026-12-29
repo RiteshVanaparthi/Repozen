@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
 import io
@@ -15,7 +16,7 @@ from httpx import Response
 from sqlalchemy import select
 
 from repozen.jobs.queue import wait_for_job
-from repozen.models import Integration, Repository, WebhookEvent, Workspace
+from repozen.models import Integration, Job, Repository, WebhookEvent, Workspace
 from repozen.security import encrypt_secret
 from repozen.storage import zip_path
 
@@ -193,6 +194,24 @@ def test_finding_search_history_compare_and_provenance_reports(client: TestClien
     assert parsed["provenance"]["commit_sha"]
     assert parsed["provenance"]["enabled_scanners"]
     assert "tool_versions" in parsed["provenance"]
+    assert parsed["provenance"]["scanner_runs"]
+    expected_complete = all(
+        run["status"] == "succeeded" for run in parsed["provenance"]["scanner_runs"]
+    )
+    assert parsed["provenance"]["coverage_complete"] is expected_complete
+    assert all(
+        run["status"] in {"succeeded", "degraded"} for run in parsed["provenance"]["scanner_runs"]
+    )
+
+    csv_export = client.post(
+        f"{API}/workspaces/{ws}/exports",
+        json={"format": "csv", "repository_id": repo_id},
+        headers=hdrs,
+    )
+    assert csv_export.status_code == 200
+    csv_rows = list(csv.DictReader(io.StringIO(csv_export.text)))
+    csv_provenance = next(row for row in csv_rows if row["record_type"] == "provenance")
+    assert json.loads(csv_provenance["scan_provenance_json"])["scanner_runs"]
 
     sarif_export = client.post(
         f"{API}/workspaces/{ws}/exports",
@@ -444,7 +463,12 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
             "repository": {"full_name": "acme/demo-service"},
             "pull_request": {
                 "number": 42,
-                "head": {"ref": "feat/security", "sha": "abc12345"},
+                "head": {
+                    "ref": "feat/security",
+                    "sha": "a" * 40,
+                    "repo": {"full_name": "contributor/demo-service"},
+                },
+                "base": {"sha": "c" * 40},
             },
         }
     ).encode("utf-8")
@@ -478,6 +502,17 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
     assert ok.json()["queued"] is True
     assert ok.json()["pr_number"] == 42
     assert len(queued_jobs) == 1
+    with session_scope() as db:
+        job = db.get(Job, ok.json()["job_id"])
+        repo = db.get(Repository, repo_id)
+        assert job is not None
+        assert job.payload["source_full_name"] == "contributor/demo-service"
+        assert job.payload["source_ref"] == "a" * 40
+        assert job.payload["head_ref"] == "feat/security"
+        assert job.payload["base_sha"] == "c" * 40
+        assert repo is not None
+        assert repo.settings["ref"] == "main"
+        assert repo.default_branch == "main"
 
     # Replay with same X-GitHub-Delivery deduplicated
     replay = client.post(
@@ -548,6 +583,63 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
     )
     assert too_long.status_code == 400
 
+    next_pr_payload = json.dumps(
+        {
+            "action": "synchronize",
+            "number": 43,
+            "repository": {"full_name": "acme/demo-service"},
+            "pull_request": {
+                "number": 43,
+                "head": {
+                    "ref": "feat/another-change",
+                    "sha": "b" * 40,
+                    "repo": {"full_name": "contributor/demo-service"},
+                },
+            },
+        }
+    ).encode("utf-8")
+    next_pr_sig = "sha256=" + hmac.new(
+        secret.encode(), next_pr_payload, hashlib.sha256
+    ).hexdigest()
+    next_pr = client.post(
+        f"{API}/webhooks/github",
+        content=next_pr_payload,
+        headers={
+            "X-GitHub-Delivery": "deliv-43",
+            "X-GitHub-Event": "pull_request",
+            "X-Hub-Signature-256": next_pr_sig,
+        },
+    )
+    assert next_pr.status_code == 202
+    assert next_pr.json()["queued"] is True
+    assert len(queued_jobs) == 2
+
+    push_payload = json.dumps(
+        {
+            "ref": "refs/heads/main",
+            "after": "c" * 40,
+            "repository": {"full_name": "acme/demo-service"},
+        }
+    ).encode("utf-8")
+    push_sig = "sha256=" + hmac.new(secret.encode(), push_payload, hashlib.sha256).hexdigest()
+    push = client.post(
+        f"{API}/webhooks/github",
+        content=push_payload,
+        headers={
+            "X-GitHub-Delivery": "push-main",
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": push_sig,
+        },
+    )
+    assert push.status_code == 202
+    assert push.json()["queued"] is True
+    assert len(queued_jobs) == 3
+    with session_scope() as db:
+        repo = db.get(Repository, repo_id)
+        assert repo is not None
+        assert repo.settings["ref"] == "main"
+        assert repo.default_branch == "main"
+
     # The same repository name in another workspace must validate against
     # that workspace's own webhook secret rather than routing ambiguously.
     second_secret = "whsec_second_workspace_secret"  # noqa: S105 - test webhook HMAC secret
@@ -591,14 +683,14 @@ def test_github_webhook_signature_replay_and_pr_automation(client: TestClient, m
         f"{API}/webhooks/github",
         content=pr_payload,
         headers={
-            "X-GitHub-Delivery": "deliv-43",
+            "X-GitHub-Delivery": "deliv-43-second-workspace",
             "X-GitHub-Event": "pull_request",
             "X-Hub-Signature-256": second_sig,
         },
     )
     assert routed.status_code == 202
     assert routed.json()["queued"] is True
-    assert len(queued_jobs) == 2
+    assert len(queued_jobs) == 4
 
     # Verify _maybe_post_pr_summary respects opt-in and posts redacted comment
     posted: list[tuple[str, int, str]] = []

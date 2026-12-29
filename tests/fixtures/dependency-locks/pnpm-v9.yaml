@@ -1,0 +1,17 @@
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      root-v9:
+        specifier: ^1.0.0
+        version: 1.0.0
+packages:
+  root-v9@1.0.0:
+    resolution: {integrity: sha512-root}
+  transitive-v9@2.0.0:
+    resolution: {integrity: sha512-transitive}
+snapshots:
+  root-v9@1.0.0:
+    dependencies:
+      transitive-v9: 2.0.0
+  transitive-v9@2.0.0: {}

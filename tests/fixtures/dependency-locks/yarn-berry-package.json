@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@scope/root": "^1.0.0",
+    "legacy-alias": "npm:original-package@^3.0.0"
+  }
+}

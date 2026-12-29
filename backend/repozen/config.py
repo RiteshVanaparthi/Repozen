@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     login_rate_limit: int = 10
     login_rate_window_seconds: int = 900
+    login_ip_rate_limit: int = 50
+    login_ip_rate_window_seconds: int = 900
     api_rate_limit: int = 600
     api_rate_window_seconds: int = 60
 
@@ -123,6 +125,7 @@ class Settings(BaseSettings):
 
     # AI
     ollama_base_url: str = "http://localhost:11434"
+    ollama_allowed_hosts: Annotated[list[str], NoDecode] = []
     ai_request_timeout_seconds: int = 120
     ai_external_max_context_chars: int = 24_000
     ai_enabled: bool = True
@@ -132,7 +135,7 @@ class Settings(BaseSettings):
     seed_demo: bool = False
     demo_password: str = "RepozenDemo!2024"  # noqa: S105 - dev demo account only
 
-    @field_validator("allowed_origins", mode="before")
+    @field_validator("allowed_origins", "ollama_allowed_hosts", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):

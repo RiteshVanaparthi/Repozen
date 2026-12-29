@@ -174,6 +174,14 @@ def update_workspace_settings(
         settings["retention_days"] = payload.retention_days
     if payload.allow_external_ai is not None:
         settings["allow_external_ai"] = payload.allow_external_ai
+    if payload.security_policy is not None:
+        policy = dict(settings.get("security_policy") or {})
+        for key, value in payload.security_policy.model_dump(exclude_unset=True).items():
+            if value is None:
+                policy.pop(key, None)
+            else:
+                policy[key] = value
+        settings["security_policy"] = policy
     workspace.settings = settings
     record_audit(
         db,

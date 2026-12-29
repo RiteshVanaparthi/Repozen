@@ -1,0 +1,12 @@
+lockfileVersion: '6.0'
+dependencies:
+  root-v6:
+    specifier: ^1.0.0
+    version: 1.0.0
+packages:
+  /root-v6@1.0.0:
+    resolution: {integrity: sha512-root}
+    dependencies:
+      transitive-v6: 2.0.0
+  /transitive-v6@2.0.0:
+    resolution: {integrity: sha512-transitive}

@@ -464,6 +464,162 @@ def post_pull_request_comment(
     raise GitHubError("GitHub comment retries exhausted", 502)
 
 
+def parse_added_line_numbers(patch: str) -> set[int]:
+    """Return added line numbers from a unified diff patch."""
+    added: set[int] = set()
+    new_line: int | None = None
+    for line in patch.splitlines():
+        if line.startswith("@@"):
+            match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            new_line = int(match.group(1)) if match else None
+        elif new_line is None or line.startswith("\\"):
+            continue
+        elif line.startswith("+"):
+            added.add(new_line)
+            new_line += 1
+        elif line.startswith("-"):
+            continue
+        elif line.startswith(" "):
+            new_line += 1
+    return added
+
+
+def pull_request_changed_lines(
+    full_name: str, pr_number: int, token: str | None
+) -> tuple[dict[str, set[int]], bool]:
+    """Return added lines, with a completeness flag for truncated/unavailable patches."""
+    auth_token = token or configured_token()
+    if not auth_token:
+        raise GitHubError(GITHUB_NOT_CONFIGURED, 400)
+    owner, name = validate_full_name(full_name)
+    changed: dict[str, set[int]] = {}
+    complete = True
+    with _client() as client:
+        for page in range(1, 4):
+            response = client.get(
+                f"/repos/{owner}/{name}/pulls/{int(pr_number)}/files",
+                headers=_headers(auth_token),
+                params={"per_page": 100, "page": page},
+            )
+            if response.status_code >= 400:
+                _handle_error(response)
+            try:
+                files = response.json()
+            except ValueError as exc:
+                raise GitHubError("GitHub returned invalid pull request file data", 502) from exc
+            if not isinstance(files, list):
+                raise GitHubError("GitHub returned invalid pull request file data", 502)
+            for item in files:
+                if not isinstance(item, dict):
+                    complete = False
+                    continue
+                path = item.get("filename")
+                patch = item.get("patch")
+                if not isinstance(path, str) or not path:
+                    complete = False
+                    continue
+                if not isinstance(patch, str):
+                    complete = False
+                    continue
+                changed.setdefault(path, set()).update(parse_added_line_numbers(patch))
+            if len(files) < 100:
+                break
+            if page == 3:
+                complete = False
+    return changed, complete
+
+
+def create_pull_request_check(
+    full_name: str,
+    head_sha: str,
+    *,
+    title: str,
+    summary: str,
+    conclusion: str,
+    annotations: list[dict[str, Any]],
+    token: str | None,
+) -> dict[str, Any]:
+    """Publish a commit-specific GitHub Check Run with bounded safe annotations."""
+    auth_token = token or configured_token()
+    if not auth_token:
+        raise GitHubError(GITHUB_NOT_CONFIGURED, 400)
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", head_sha):
+        raise GitHubError("GitHub check requires a full commit SHA", 400)
+    if conclusion not in {
+        "success",
+        "failure",
+        "neutral",
+        "cancelled",
+        "timed_out",
+        "action_required",
+    }:
+        raise GitHubError("Invalid GitHub check conclusion", 400)
+    owner, name = validate_full_name(full_name)
+    safe_annotations: list[dict[str, Any]] = []
+    for annotation in annotations[:50]:
+        path = annotation.get("path")
+        start_line = annotation.get("start_line")
+        end_line = annotation.get("end_line")
+        level = annotation.get("annotation_level")
+        message = annotation.get("message")
+        normalized_path = path.replace("\\", "/") if isinstance(path, str) else ""
+        if (
+            not isinstance(path, str)
+            or path.startswith(("/", "\\"))
+            or re.match(r"^[A-Za-z]:", path)
+            or "\x00" in path
+            or any(part == ".." for part in normalized_path.split("/"))
+            or not isinstance(start_line, int)
+            or not isinstance(end_line, int)
+            or start_line < 1
+            or end_line < start_line
+            or level not in {"notice", "warning", "failure"}
+            or not isinstance(message, str)
+        ):
+            continue
+        safe_annotations.append(
+            {
+                "path": path[:1000],
+                "start_line": start_line,
+                "end_line": end_line,
+                "annotation_level": level,
+                "message": redact_text(message, max_length=1000),
+                "title": redact_text(
+                    str(annotation.get("title") or "Repozen finding"), max_length=200
+                ),
+            }
+        )
+    payload = {
+        "name": "Repozen Security",
+        "head_sha": head_sha.lower(),
+        "status": "completed",
+        "conclusion": conclusion,
+        "output": {
+            "title": redact_text(title, max_length=250),
+            "summary": redact_text(summary, max_length=60_000),
+            "annotations": safe_annotations,
+        },
+    }
+    try:
+        with _client() as client:
+            response = client.post(
+                f"/repos/{owner}/{name}/check-runs",
+                headers=_headers(auth_token),
+                json=payload,
+            )
+    except httpx.HTTPError as exc:
+        raise GitHubError(f"Could not reach GitHub: {exc}", 502) from exc
+    if response.status_code >= 400:
+        _handle_error(response)
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise GitHubError("GitHub returned an invalid check response", 502) from exc
+    if not isinstance(data, dict):
+        raise GitHubError("GitHub returned an invalid check response", 502)
+    return {"id": data.get("id"), "html_url": data.get("html_url")}
+
+
 def verify_webhook_signature(secret: str, body: bytes, signature_header: str | None) -> bool:
     import hashlib
     import hmac

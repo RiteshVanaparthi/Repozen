@@ -72,6 +72,106 @@ def test_parse_package_lock_v2_direct_and_transitive_chains() -> None:
     ]
 
 
+def _lockfile_fixture(name: str) -> str:
+    fixture = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "dependency-locks"
+    return (fixture / name).read_text(encoding="utf-8")
+
+
+def test_parse_yarn_classic_lock_resolves_direct_and_transitive_dependencies() -> None:
+    result = parse_manifests(
+        {
+            "app/package.json": _lockfile_fixture("yarn-classic-package.json"),
+            "app/yarn.lock": _lockfile_fixture("yarn-classic.lock"),
+        }
+    )
+    dependencies = {item.name: item for item in result.dependencies}
+    assert dependencies["react"].version == "18.2.0"
+    assert dependencies["react"].direct is True
+    assert dependencies["react"].scope == "runtime"
+    assert dependencies["typescript"].direct is True
+    assert dependencies["typescript"].scope == "dev"
+    assert dependencies["loose-envify"].direct is False
+    assert dependencies["js-tokens"].metadata["chain"] == [
+        "react@18.2.0",
+        "loose-envify@1.4.0",
+        "js-tokens@4.0.0",
+    ]
+    assert not any("yarn.lock is not parsed yet" in warning for warning in result.warnings)
+
+
+def test_parse_yarn_berry_lock_with_scoped_package_descriptors() -> None:
+    result = parse_manifests(
+        {
+            "app/package.json": _lockfile_fixture("yarn-berry-package.json"),
+            "app/yarn.lock": _lockfile_fixture("yarn-berry.lock"),
+        }
+    )
+    dependencies = {item.name: item for item in result.dependencies}
+    assert dependencies["@scope/root"].version == "1.2.0"
+    assert dependencies["@scope/root"].direct is True
+    assert dependencies["@scope/child"].direct is False
+    assert dependencies["@scope/child"].metadata["chain"] == [
+        "@scope/root@1.2.0",
+        "@scope/child@2.1.0",
+    ]
+    assert dependencies["legacy-alias"].version == "3.2.1"
+    assert dependencies["legacy-alias"].direct is True
+
+
+def test_parse_pnpm_v6_and_v9_lockfiles_resolves_dependency_chains() -> None:
+    v6 = parse_manifests(
+        {"app/pnpm-lock.yaml": _lockfile_fixture("pnpm-v6.yaml")}
+    )
+    v6_dependencies = {item.name: item for item in v6.dependencies}
+    assert v6_dependencies["root-v6"].direct is True
+    assert v6_dependencies["transitive-v6"].metadata["chain"] == [
+        "root-v6@1.0.0",
+        "transitive-v6@2.0.0",
+    ]
+
+    v9 = parse_manifests(
+        {"app/pnpm-lock.yaml": _lockfile_fixture("pnpm-v9.yaml")}
+    )
+    v9_dependencies = {item.name: item for item in v9.dependencies}
+    assert v9_dependencies["root-v9"].direct is True
+    assert v9_dependencies["root-v9"].requirement == "^1.0.0"
+    assert v9_dependencies["transitive-v9"].metadata["chain"] == [
+        "root-v9@1.0.0",
+        "transitive-v9@2.0.0",
+    ]
+
+
+def test_malformed_and_ambiguous_javascript_lockfiles_warn_without_guessing() -> None:
+    malformed_yarn = parse_manifests(
+        {"app/yarn.lock": _lockfile_fixture("yarn-malformed.lock")}
+    )
+    assert not malformed_yarn.dependencies
+    assert any(
+        "No valid package entries found in yarn.lock" in warning
+        for warning in malformed_yarn.warnings
+    )
+
+    malformed_pnpm = parse_manifests(
+        {"app/pnpm-lock.yaml": _lockfile_fixture("pnpm-malformed.yaml")}
+    )
+    assert not malformed_pnpm.dependencies
+    assert any("Invalid pnpm-lock.yaml" in warning for warning in malformed_pnpm.warnings)
+
+    duplicate_pnpm = parse_manifests(
+        {"app/pnpm-lock.yaml": _lockfile_fixture("pnpm-duplicate-key.yaml")}
+    )
+    assert not duplicate_pnpm.dependencies
+    assert any("duplicate YAML key" in warning for warning in duplicate_pnpm.warnings)
+
+    ambiguous_pnpm = parse_manifests(
+        {"app/pnpm-lock.yaml": _lockfile_fixture("pnpm-ambiguous.yaml")}
+    )
+    shared = [item for item in ambiguous_pnpm.dependencies if item.name == "shared"]
+    assert len(shared) == 1
+    assert shared[0].metadata["dependency_path_complete"] is False
+    assert any("ambiguous locked versions" in warning for warning in ambiguous_pnpm.warnings)
+
+
 def test_parse_python_java_go_rust_and_malformed_manifests() -> None:
     files = {
         "requirements.txt": "-r base.txt\nFlask==3.0.0\nrequests>=2.31.0\n",
@@ -108,9 +208,9 @@ def test_parse_python_java_go_rust_and_malformed_manifests() -> None:
     assert ("Maven", "org.slf4j:slf4j-api", "2.0.13") in coords
     assert ("Go", "github.com/gin-gonic/gin", "1.9.1") in coords
     assert ("crates.io", "serde", "1.0.200") in coords
-    # Warnings recorded for malformed JSON and unsupported yarn.lock
+    # Warnings recorded for malformed JSON and malformed yarn.lock
     assert any("Invalid package.json" in w for w in res.warnings)
-    assert any("yarn.lock is not parsed yet" in w for w in res.warnings)
+    assert any("No valid package entries found in yarn.lock" in w for w in res.warnings)
 
 
 def test_parse_poetry_lock_resolved_versions_scopes_chains_and_markers() -> None:

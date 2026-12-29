@@ -1,3 +1,4 @@
+
 # Repozen
 
 **Understand your code. Find risk. Fix with confidence.**
@@ -102,6 +103,6 @@ npm run build
 - [Test Plan](docs/TEST_PLAN.md) & [Project Progress](PROJECT_PROGRESS.md)
 
 ## Known Limitations
-- Unsupported Yarn and pnpm lockfiles (`yarn.lock`, `pnpm-lock.yaml`) emit explicit coverage warnings. Poetry lockfiles are parsed for resolved versions, dependency chains, groups, and platform constraints; ambiguous version selections are surfaced as warnings.
+- Dependency analysis parses Yarn Classic/Berry, pnpm v6/v9, npm package-lock v1/v2/v3, and Poetry lockfiles. Ambiguous or unsupported lockfile entries are surfaced as coverage warnings rather than guessed.
 - When `gitleaks` or `semgrep` binaries are not on `PATH` (outside `worker.Dockerfile`), scans run in `degraded` mode using built-in rulesets and report tool availability explicitly.
 - SMTP delivery supports password reset, workspace invitation, and opted-in finding notification emails over STARTTLS or implicit TLS. Messages are encrypted in the durable database outbox and retried with bounded backoff; production requires a sender and relay. Development can expose reset/invitation links when mail is not configured.

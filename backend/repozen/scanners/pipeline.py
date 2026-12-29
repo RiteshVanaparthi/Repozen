@@ -39,6 +39,8 @@ from repozen.scanners.sast import scan_sast
 from repozen.scanners.secrets import scan_secrets
 from repozen.security import safe_exception_message
 from repozen.services.notifications import notify_workspace
+from repozen.services.remediation import complete_remediation_verifications
+from repozen.services.security_policy import evaluate_scan_policy
 
 logger = get_logger("repozen.scan")
 
@@ -69,6 +71,7 @@ def _run_dependency_scanner(
     output = ScannerOutput(stats={"packages": len(dependencies)})
     if not dependencies:
         output.stats["vulnerable_packages"] = 0
+        output.scanners = {"osv"}
         return output
     if not settings.osv_enabled:
         output.status = ScannerStatus.SKIPPED.value
@@ -194,7 +197,10 @@ def _run_secret_scanner(
             "tool": result.tool,
             "version": result.version,
         },
-        complete=result.status in {"succeeded", "degraded"},
+        complete=(
+            result.status in {"succeeded", "degraded"}
+            and not any("truncated" in warning.casefold() for warning in result.warnings)
+        ),
         scanners={f"{result.tool}-secrets"} if result.tool == "builtin" else {result.tool},
     )
     return output
@@ -221,7 +227,10 @@ def _run_sast_scanner(
             "tool": result.tool,
             "version": result.version,
         },
-        complete=result.status in {"succeeded", "degraded"},
+        complete=(
+            result.status in {"succeeded", "degraded"}
+            and not any("truncated" in warning.casefold() for warning in result.warnings)
+        ),
         scanners={f"{result.tool}-sast"} if result.tool == "builtin" else {result.tool},
     )
     return output
@@ -349,7 +358,11 @@ def run_scan(db: Session, scan_id: str, ctx: JobContext | None = None) -> dict:
                     output = _run_sast_scanner(db, snapshot, root, ctx)
                 run.status = output.status
                 run.warnings = output.warnings[:50]
-                run.stats = output.stats
+                run.stats = {
+                    **output.stats,
+                    "detectors": sorted(output.scanners),
+                    "complete": output.complete,
+                }
                 run.finished_at = utcnow()
                 db.flush()
                 ingest = ingest_findings(
@@ -417,6 +430,8 @@ def run_scan(db: Session, scan_id: str, ctx: JobContext | None = None) -> dict:
         if failed:
             scan.error = f"{failed} of {len(selected)} scanners could not complete"
         repository.last_scanned_at = utcnow()
+        scan.stats["security_policy"] = evaluate_scan_policy(db, scan)
+        complete_remediation_verifications(db, scan)
         db.commit()
         _notify_new_findings(db, scan, repository, total_new, by_severity)
         db.commit()

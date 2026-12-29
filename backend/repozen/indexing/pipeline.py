@@ -130,7 +130,12 @@ def _ignore_spec(root: Path) -> pathspec.PathSpec:
 
 
 def _prepare_source(
-    db: Session, repo: Repository, ctx: JobContext
+    db: Session,
+    repo: Repository,
+    ctx: JobContext,
+    *,
+    source_full_name: str | None = None,
+    source_ref: str | None = None,
 ) -> tuple[Path, str, str, dict, dict]:
     settings = get_settings()
     ctx.update(5, "Preparing repository source")
@@ -157,9 +162,10 @@ def _prepare_source(
                     "github_credentials_missing",
                     "A GitHub token is required to index a private repository",
                 )
-            branch = repo.settings.get("ref") if repo.settings else None
+            source_name = source_full_name or repo.full_name
+            branch = source_ref or (repo.settings.get("ref") if repo.settings else None)
             ctx.update(8, "Downloading repository archive from GitHub")
-            result = fetch_repository_archive(repo.full_name, branch, token, temp_dir)
+            result = fetch_repository_archive(source_name, branch, token, temp_dir)
             commit_sha = result["commit_sha"]
             ref = result["ref"]
             extraction = result["extraction"]
@@ -167,8 +173,11 @@ def _prepare_source(
                 "github_id": result["meta"].get("id"),
                 "description": result["meta"].get("description"),
                 "visibility": result["meta"].get("visibility"),
+                "source_full_name": source_name,
+                "source_ref": ref,
             }
-            repo.visibility = result["meta"].get("visibility", repo.visibility)
+            if source_full_name is None:
+                repo.visibility = result["meta"].get("visibility", repo.visibility)
         elif repo.provider == "local":
             if not settings.allow_local_paths or settings.is_production:
                 raise ApiError(400, "local_disabled", "Local path ingestion is disabled")
@@ -506,13 +515,18 @@ def index_repository(
     ctx: JobContext | None = None,
     *,
     force: bool = False,
+    source_full_name: str | None = None,
+    source_ref: str | None = None,
 ) -> dict:
     ctx = ctx or JobContext(db, job_id)
     repo = db.get(Repository, repository_id)
     if not repo:
         raise ApiError(404, "not_found", "Repository not found")
     settings = get_settings()
-    incremental = _check_incremental_hit(db, repo, force=force)
+    has_source_override = source_full_name is not None or source_ref is not None
+    incremental = (
+        None if has_source_override else _check_incremental_hit(db, repo, force=force)
+    )
     if incremental is not None:
         repo.status = RepositoryStatus.READY.value
         repo.error = None
@@ -536,7 +550,13 @@ def index_repository(
     snapshot: RepositorySnapshot | None = None
     final_dir: Path | None = None
     try:
-        final_dir, commit_sha, ref, extraction, source_meta = _prepare_source(db, repo, ctx)
+        final_dir, commit_sha, ref, extraction, source_meta = _prepare_source(
+            db,
+            repo,
+            ctx,
+            source_full_name=source_full_name,
+            source_ref=source_ref,
+        )
         ctx.update(20, "Extracting file manifest")
         snapshot = RepositorySnapshot(
             repository_id=repo.id,
@@ -645,7 +665,9 @@ def index_repository(
             for item in architecture["languages"]
         }
         repo.error = None
-        if not repo.default_branch or repo.default_branch == "main":
+        if not has_source_override and (
+            not repo.default_branch or repo.default_branch == "main"
+        ):
             repo.default_branch = ref if ref and ref != "upload" else repo.default_branch
         db.commit()
 

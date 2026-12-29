@@ -1,0 +1,93 @@
+name: Repozen Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Validate release tag and notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          VERSION="${RELEASE_TAG#v}"
+          grep -Fxq "version = \"${VERSION}\"" backend/pyproject.toml
+          test -s "docs/releases/${RELEASE_TAG}.md"
+
+      - name: Build source archive and container images
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="repozen-${RELEASE_TAG}/" \
+            --output="dist/repozen-${RELEASE_TAG}-source.tar.gz" "$GITHUB_SHA"
+          docker build -f infra/docker/api.Dockerfile -t "repozen-api:${RELEASE_TAG}" .
+          docker build -f infra/docker/worker.Dockerfile -t "repozen-worker:${RELEASE_TAG}" .
+          docker build -f infra/docker/web.Dockerfile -t "repozen-web:${RELEASE_TAG}" .
+
+      - name: Generate API image SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-api:${{ github.ref_name }}
+          version: v0.70.0
+          format: cyclonedx
+          output: dist/sbom-api.cdx.json
+          exit-code: "0"
+
+      - name: Generate worker image SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-worker:${{ github.ref_name }}
+          version: v0.70.0
+          format: cyclonedx
+          output: dist/sbom-worker.cdx.json
+          exit-code: "0"
+
+      - name: Generate web image SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: repozen-web:${{ github.ref_name }}
+          version: v0.70.0
+          format: cyclonedx
+          output: dist/sbom-web.cdx.json
+          exit-code: "0"
+
+      - name: Generate source SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          version: v0.70.0
+          format: cyclonedx
+          output: dist/sbom-source.cdx.json
+          exit-code: "0"
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum repozen-*-source.tar.gz sbom-*.cdx.json > SHA256SUMS
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/* \
+            --title "Repozen ${RELEASE_TAG}" \
+            --notes-file "docs/releases/${RELEASE_TAG}.md"

@@ -342,6 +342,7 @@ export interface AICitation {
   language: string;
   start_line: number;
   end_line: number;
+  commit_sha: string;
   excerpt: string;
 }
 

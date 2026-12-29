@@ -228,7 +228,9 @@ export function AIAssistantPage() {
                         <span>
                           [{c.id}] {c.path}:{c.start_line}-{c.end_line}
                         </span>
-                        <span className="text-[11px] text-slate-500">{c.language}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {c.language} · {c.commit_sha.slice(0, 12)}
+                        </span>
                       </div>
                       <pre className="overflow-x-auto rounded bg-slate-950 p-2 font-mono text-[11px] text-slate-100">
                         {c.excerpt}

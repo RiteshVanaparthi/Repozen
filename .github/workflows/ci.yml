@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
         env:
           POSTGRES_USER: repozen
           POSTGRES_PASSWORD: repozen_ci_password
@@ -22,15 +22,22 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --read-only
+          --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=256m
+          --tmpfs /var/run/postgresql:rw,nosuid,nodev,size=16m
+          --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m
           --health-cmd="pg_isready -U repozen -d repozen_ci"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
       redis:
-        image: redis:7-alpine
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
+          --read-only
+          --tmpfs /data:rw,nosuid,nodev,size=64m
+          --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m
           --health-cmd="redis-cli ping"
           --health-interval=10s
           --health-timeout=5s

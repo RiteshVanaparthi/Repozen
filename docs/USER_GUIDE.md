@@ -15,7 +15,7 @@
 3. Click any finding to view:
    - Source severity vs. Repozen's explainable priority breakdown.
    - Masked secret snippets (raw credentials are never displayed or logged).
-   - Status transitions (`open`, `in_review`, `accepted_risk`, `false_positive`, `fixed`, `reopened`), assignee, comments, time-bounded suppressions, and full state history.
+   - Status transitions (`open`, `in_review`, `accepted_risk`, `false_positive`, `fixed`, `reopened`), assignee, comments, time-bounded suppressions (with a workspace-member owner, reason, and expiry), and full state history. Request a remediation verification to rerun the finding's scanner; only a successful run with no matching occurrence verifies the finding as fixed.
 4. Use **Scans & Compare** on a repository to diff two scans (`new`, `reopened`, `resolved`, `unchanged`).
 
 ## 4. Reports & Privacy-First AI

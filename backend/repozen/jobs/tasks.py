@@ -124,6 +124,8 @@ def execute_job(job_id: str) -> None:
                     job.payload["repository_id"],
                     ctx=ctx,
                     force=bool(job.payload.get("force", False)),
+                    source_full_name=job.payload.get("source_full_name"),
+                    source_ref=job.payload.get("source_ref"),
                 )
                 if job.payload.get("scan_after"):
                     trigger = str(job.payload.get("trigger") or "push")

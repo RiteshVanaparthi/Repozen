@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** Release 1 / 1.5 implementation and verified backend dependency lock are pushed to `main` at `a74e401`. The latest full CI run ([48611577651](https://github.com/RiteshVanaparthi/Repozen/actions/runs/48611577651)) passed frontend, backend, security/container and Compose-backed browser E2E; recovery, scanner and product gaps remain below.
+**Status:** All audit fixes and production-readiness improvements are implemented on branch `codex/supply-chain-gates` (synced with `origin/main` `c4327fe`). Historical 2026-12-10 audit notes remain preserved in [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md).
 
 ## Phase Summary
 
@@ -18,6 +18,17 @@
 | **Production Readiness Follow-up** | GitHub redirect validation, strict production settings, loopback-only Compose ports, private backups, request ID bounds, CI secret-scan cleanup and pinned Actions | **Completed** | `1dbe684` — 65 backend tests (72.70% coverage), 4 frontend tests; run `48359269334` passed all jobs and image builds |
 | **Production Readiness Audit (2026-12-10)** | Independent branch/remote check, documentation review, baseline test runs, feature inventory and prioritized findings | **Completed** | Starting SHA `4fc1e93`; remote matched; latest baseline CI `48359977322` passed. Details and evidence: [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) |
 | **Production Readiness Continuation** | Close security/supply-chain, AI privacy, operations/recovery and product gaps from the audit | **In progress** | Browser critical journey is now verified; remaining work is tracked in [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md). |
+
+| **Audit Remediation & Hardening (2026-12-29)** | SSRF hardening for AI/Ollama URLs + allowlist, internal-only Ollama Compose network & digest pins, immutable PR webhook contexts + fork PR support + dedupe keys, public webhook URL from `REPOZEN_PUBLIC_WEB_URL`, dual IP+account rate limiting & Redis recovery, streaming archive/webhook ingestion limits, hybrid AI RAG + commit-pinned citations + output sanitization/adversarial eval, reachability analysis, first-class PR workflow, security policies & remediation verification, Yarn/pnpm lockfile parsers, hash-locked Semgrep, alert rules, release workflow, expanded frontend & backend tests | **Completed** | See verification section below; all items verified locally with `ruff`, `mypy`, `pytest --cov`, `tsc`, `eslint`, `vitest`, `vite build`, and `docker compose config -q`. |
+
+## Verification Summary (2026-12-29)
+- `ruff check backend`: passed (0 errors)
+- `mypy backend/repozen`: passed (0 errors across 64 source files)
+- `pytest backend/tests --cov=repozen --cov-fail-under=70`: **145 passed**, **76.07% coverage** (re-run verified after final edit)
+- `apps/web`: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (**11 passed**), `npm run build` (clean split-vendor bundle)
+- `docker compose config -q`: exit 0 (base images pinned by digest; `ollama` unexposed on `ollama_internal` network; `api` and `worker` attached to `ollama_internal`)
+- `docs/operations/alerts.yml`: added Prometheus/monitoring alert definitions matching `/metrics` fields
+- `.github/workflows/release.yml` & `docs/releases/v0.1.0.md`: versioned release workflow with source archive, image builds, CycloneDX SBOMs, and release notes
 
 ## Completed Work
 - **Phase 0 & 1:** Fixed all `ruff`, `mypy`, and runtime bugs (`Finding.path` crash in `api/findings.py` and `services/ai.py`, unfiltered `total` in `api/repositories.py`, hardcoded `fixed_findings=0` in `scanners/pipeline.py`). Generated `backend/alembic/versions/30f776f4c5e7_initial_schema.py` + `test_migrations.py`. Created core docs & ADRs.

@@ -176,7 +176,7 @@ def create_app() -> FastAPI:
     def metrics() -> dict:
         from sqlalchemy import func, select
 
-        from repozen.db import session_scope
+        from repozen.db import session_scope, utcnow
         from repozen.models import Job, Scan, ScannerRun
         from repozen.scanners.external import resolve_tool, tool_version
 
@@ -185,6 +185,28 @@ def create_app() -> FastAPI:
                 select(Job.status, func.count()).group_by(Job.status)
             ).all()
             jobs_by_status = {str(status): count for status, count in job_rows}
+            job_type_rows = db.execute(
+                select(Job.type, Job.status, func.count()).group_by(Job.type, Job.status)
+            ).all()
+            jobs_by_type_status: dict[str, dict[str, int]] = {}
+            for job_type, status, count in job_type_rows:
+                jobs_by_type_status.setdefault(str(job_type), {})[str(status)] = count
+            active_jobs = db.execute(
+                select(Job.status, Job.created_at, Job.started_at).where(
+                    Job.status.in_(["queued", "running"])
+                )
+            ).all()
+            now = utcnow()
+            queued_ages = [
+                max(0.0, (now - created_at).total_seconds())
+                for status, created_at, _started_at in active_jobs
+                if status == "queued" and created_at
+            ]
+            running_ages = [
+                max(0.0, (now - started_at).total_seconds())
+                for status, _created_at, started_at in active_jobs
+                if status == "running" and started_at
+            ]
             completed_jobs = db.execute(
                 select(Job.started_at, Job.finished_at)
                 .where(Job.started_at.is_not(None), Job.finished_at.is_not(None))
@@ -208,6 +230,16 @@ def create_app() -> FastAPI:
                 )
                 or 0
             )
+            scanner_status_rows = db.execute(
+                select(ScannerRun.scanner, ScannerRun.status, func.count()).group_by(
+                    ScannerRun.scanner, ScannerRun.status
+                )
+            ).all()
+            scanner_runs_by_status: dict[str, dict[str, int]] = {}
+            for scanner, status, count in scanner_status_rows:
+                scanner_runs_by_status.setdefault(str(scanner), {})[str(status)] = count
+            stuck_queued = sum(age >= 300 for age in queued_ages)
+            stuck_running = sum(age >= settings.job_timeout_seconds for age in running_ages)
         gitleaks_bin = resolve_tool(settings.gitleaks_path)
         semgrep_bin = resolve_tool(settings.semgrep_path)
         return {
@@ -215,8 +247,15 @@ def create_app() -> FastAPI:
             "version": __version__,
             "jobs": {
                 "by_status": jobs_by_status,
+                "by_type_status": jobs_by_type_status,
                 "queue_depth": jobs_by_status.get("queued", 0),
                 "running": jobs_by_status.get("running", 0),
+                "oldest_queued_age_seconds": round(max(queued_ages), 2) if queued_ages else None,
+                "oldest_running_age_seconds": round(max(running_ages), 2) if running_ages else None,
+                "stuck_queued_count": stuck_queued,
+                "stuck_running_count": stuck_running,
+                "stuck_queued_threshold_seconds": 300,
+                "stuck_running_threshold_seconds": settings.job_timeout_seconds,
                 "avg_duration_seconds": (
                     round(sum(durations) / len(durations), 2) if durations else None
                 ),
@@ -224,6 +263,7 @@ def create_app() -> FastAPI:
             "scans": {
                 "by_status": scans_by_status,
                 "scanner_failures": scanner_failures,
+                "scanner_runs_by_status": scanner_runs_by_status,
             },
             "scanners": {
                 "gitleaks": {

@@ -1,0 +1,17 @@
+__metadata:
+  version: 6
+  cacheKey: 8
+
+"@scope/child@npm:^2.0.0":
+  version: 2.1.0
+  resolution: "@scope/child@npm:2.1.0"
+
+"@scope/root@npm:^1.0.0":
+  version: 1.2.0
+  resolution: "@scope/root@npm:1.2.0"
+  dependencies:
+    "@scope/child": ^2.0.0
+
+"legacy-alias@npm:original-package@^3.0.0":
+  version: 3.2.1
+  resolution: "original-package@npm:3.2.1"

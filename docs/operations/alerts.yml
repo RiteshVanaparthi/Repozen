@@ -1,0 +1,36 @@
+# Repozen Operational Alert Rules
+# Based on fields exposed by the internal GET /metrics JSON endpoint
+# (reachable only on 127.0.0.1:8000 / internal Docker network; Nginx returns 404).
+
+alerts:
+  - name: RepozenStuckQueuedJobs
+    condition: jobs.stuck_queued_count > 0
+    threshold_seconds: jobs.stuck_queued_threshold_seconds  # default 300s
+    severity: warning
+    summary: One or more Repozen jobs have remained queued longer than 5 minutes.
+    runbook: Check worker container health, Redis connectivity, and RQ queue depth.
+
+  - name: RepozenStuckRunningJobs
+    condition: jobs.stuck_running_count > 0
+    threshold_seconds: jobs.stuck_running_threshold_seconds  # default REPOZEN_JOB_TIMEOUT_SECONDS
+    severity: critical
+    summary: One or more Repozen jobs have exceeded the configured job timeout.
+    runbook: Inspect worker logs, confirm stale-job sweep recovery, and retry or cancel the job.
+
+  - name: RepozenQueueAgeHigh
+    condition: jobs.oldest_queued_age_seconds > 600
+    severity: warning
+    summary: Oldest queued job age exceeds 10 minutes.
+    runbook: Scale worker concurrency or inspect long-running repository index/scan tasks.
+
+  - name: RepozenRepeatedIndexingFailures
+    condition: jobs.by_type_status.index_repository.failed >= 3
+    severity: warning
+    summary: Multiple repository indexing jobs have failed.
+    runbook: Check GitHub token validity, archive security limits, and disk space under REPOZEN_DATA_DIR.
+
+  - name: RepozenScannerFailures
+    condition: scans.scanner_failures > 0
+    severity: warning
+    summary: One or more scanner runs failed (coverage incomplete).
+    runbook: Inspect /metrics scans.scanner_runs_by_status and worker tool versions for gitleaks/semgrep/OSV.

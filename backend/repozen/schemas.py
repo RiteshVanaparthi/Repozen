@@ -107,6 +107,26 @@ class WorkspaceSettingsUpdate(BaseModel):
     notify_severity: Literal["critical", "high", "medium", "low", "info"] | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)
     allow_external_ai: bool | None = None
+    security_policy: SecurityPolicyUpdate | None = None
+
+
+class SecurityPolicyUpdate(BaseModel):
+    severity_threshold: Literal["critical", "high", "medium", "low", "info"] | None = None
+    blocked_licenses: list[str] | None = Field(default=None, max_length=100)
+    unknown_license_is_violation: bool | None = None
+    required_scanners: list[Literal["dependency", "secret", "sast"]] | None = Field(
+        default=None, max_length=3
+    )
+
+    @field_validator("blocked_licenses")
+    @classmethod
+    def _normalize_licenses(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        normalized = [license_id.strip() for license_id in value]
+        if any(not license_id or len(license_id) > 120 for license_id in normalized):
+            raise ValueError("license identifiers must contain 1 to 120 characters")
+        return list(dict.fromkeys(normalized))
 
 
 class InviteCreate(BaseModel):
@@ -190,8 +210,21 @@ class CommentCreate(BaseModel):
 
 
 class SuppressionCreate(BaseModel):
+    owner_id: str = Field(min_length=1, max_length=36)
     reason: str = Field(min_length=5, max_length=2000)
-    expires_at: datetime | None = None
+    expires_at: datetime
+
+    @field_validator("reason")
+    @classmethod
+    def _validate_reason(cls, value: str) -> str:
+        reason = value.strip()
+        if len(reason) < 5:
+            raise ValueError("reason must contain at least 5 non-whitespace characters")
+        return reason
+
+
+class RemediationVerificationCreate(BaseModel):
+    note: str | None = Field(default=None, max_length=1000)
 
 
 # ---------------------------------------------------------------------------

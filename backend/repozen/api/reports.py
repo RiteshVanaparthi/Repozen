@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
@@ -97,6 +98,7 @@ def _build_provenance(
     tool_versions: dict[str, str] = {}
     limitations: list[str] = []
     skipped_items: dict[str, int] = {}
+    scanner_runs: list[dict[str, Any]] = []
     if latest_snap and isinstance(latest_snap.stats, dict):
         tv = latest_snap.stats.get("tool_versions") or {}
         if isinstance(tv, dict):
@@ -120,6 +122,17 @@ def _build_provenance(
                 tool_versions[tool_name] = str(tool_ver)
             for w in (run.warnings or [])[:5]:
                 limitations.append(str(w))
+            scanner_runs.append(
+                {
+                    "scanner": run.scanner,
+                    "status": run.status,
+                    "version": str(tool_ver) if tool_ver else None,
+                    "exit_code": run.exit_code,
+                    "stats": run.stats or {},
+                    "warnings": [str(w) for w in (run.warnings or [])[:10]],
+                    "error": str(run.error)[:500] if run.error else None,
+                }
+            )
 
     return {
         "scan_id": latest_scan.id if latest_scan else None,
@@ -133,6 +146,11 @@ def _build_provenance(
         ),
         "enabled_scanners": enabled_scanners,
         "tool_versions": tool_versions,
+        "scanner_runs": scanner_runs,
+        "coverage_complete": bool(scanner_runs)
+        and latest_scan is not None
+        and latest_scan.status == "succeeded"
+        and all(run["status"] == "succeeded" for run in scanner_runs),
         "skipped_items": skipped_items,
         "limitations": list(dict.fromkeys(limitations))[:15],
     }
@@ -154,7 +172,7 @@ def _render(
     rows = finding_rows(findings, names)
     title = f"Repozen findings report{f' - {repository_name}' if repository_name else ''}"
     if fmt == "csv":
-        content = render_csv(rows)
+        content = render_csv(rows, provenance=provenance)
     elif fmt == "json":
         content = render_json(
             rows,

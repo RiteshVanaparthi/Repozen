@@ -69,8 +69,37 @@ def finding_rows(findings: list, repository_names: dict[str, str]) -> list[dict[
     return rows
 
 
-def render_csv(rows: list[dict[str, Any]]) -> bytes:
+def render_csv(
+    rows: list[dict[str, Any]], provenance: dict[str, Any] | None = None
+) -> bytes:
     buffer = io.StringIO()
+    fields = list(rows[0].keys()) if rows else [
+        "id",
+        "repository",
+        "category",
+        "scanner",
+        "rule_id",
+        "title",
+        "severity",
+    ]
+    if provenance is not None:
+        writer = csv.DictWriter(
+            buffer,
+            fieldnames=["record_type", *fields, "scan_provenance_json"],
+            extrasaction="ignore",
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "record_type": "provenance",
+                "scan_provenance_json": json.dumps(provenance, ensure_ascii=False),
+            }
+        )
+        for row in rows:
+            writer.writerow(
+                {"record_type": "finding", **{key: _cell(value) for key, value in row.items()}}
+            )
+        return buffer.getvalue().encode("utf-8")
     if not rows:
         buffer.write("id,repository,category,scanner,rule_id,title,severity\n")
         return buffer.getvalue().encode("utf-8")
@@ -232,6 +261,18 @@ def render_html(
     if prov.get("limitations"):
         lims = "; ".join(str(item) for item in prov["limitations"][:10])
         prov_lines.append(f"<li><strong>Coverage Limitations</strong>: {html.escape(lims)}</li>")
+    if "coverage_complete" in prov:
+        coverage = "complete" if prov["coverage_complete"] else "incomplete"
+        prov_lines.append(f"<li><strong>Scan Coverage</strong>: {coverage}</li>")
+    for run in prov.get("scanner_runs") or []:
+        scanner = str(run.get("scanner") or "unknown")
+        status = str(run.get("status") or "unknown")
+        version = str(run.get("version") or "unavailable")
+        warnings = run.get("warnings") or []
+        detail = f"{scanner}: {status} (version {version})"
+        if warnings:
+            detail += f"; warnings: {'; '.join(str(item) for item in warnings[:3])}"
+        prov_lines.append(f"<li><strong>Scanner Run</strong>: {html.escape(detail)}</li>")
     prov_html = (
         "<div class='prov'><h2>Scan Provenance &amp; Coverage</h2>"
         f"<ul>{''.join(prov_lines)}</ul></div>"
@@ -378,6 +419,18 @@ def render_pdf(
         if prov.get("tool_versions"):
             prov_parts.append(
                 "Tools: " + ", ".join(f"{k}={v}" for k, v in prov["tool_versions"].items())
+            )
+        if "coverage_complete" in prov:
+            prov_parts.append(
+                "Coverage: " + ("complete" if prov["coverage_complete"] else "incomplete")
+            )
+        if prov.get("scanner_runs"):
+            prov_parts.append(
+                "Scanner runs: "
+                + ", ".join(
+                    f"{run.get('scanner', 'unknown')}={run.get('status', 'unknown')}"
+                    for run in prov["scanner_runs"]
+                )
             )
         if prov.get("skipped_items"):
             prov_parts.append(f"Skipped: {json.dumps(prov['skipped_items'])}")

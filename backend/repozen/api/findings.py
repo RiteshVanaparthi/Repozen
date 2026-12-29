@@ -14,14 +14,17 @@ from repozen.constants import (
     FindingStatus,
     Role,
 )
-from repozen.db import get_db, utcnow
+from repozen.db import as_utc, get_db, utcnow
 from repozen.errors import bad_request, not_found
+from repozen.jobs.queue import enqueue_job
 from repozen.models import (
     Finding,
     FindingComment,
     FindingOccurrence,
     FindingStateHistory,
+    RemediationVerification,
     Repository,
+    Scan,
     Suppression,
     User,
     WorkspaceMember,
@@ -31,6 +34,7 @@ from repozen.schemas import (
     CommentCreate,
     FindingBulkUpdate,
     FindingUpdate,
+    RemediationVerificationCreate,
     SuppressionCreate,
 )
 from repozen.serializers import (
@@ -344,6 +348,7 @@ def get_finding(
                 "reason": item.reason,
                 "scope": item.scope,
                 "created_by_id": item.created_by_id,
+                "owner_id": item.owner_id,
                 "created_at": iso(item.created_at),
                 "expires_at": iso(item.expires_at),
                 "revoked_at": iso(item.revoked_at),
@@ -526,14 +531,25 @@ def create_suppression(
 ) -> dict:
     finding, _repository = _require_finding(db, context.user, finding_id)
     require_workspace(db, context.user, finding.workspace_id, Role.DEVELOPER)
-    expires_at = payload.expires_at
-    if expires_at is not None and expires_at.tzinfo is not None:
-        expires_at = expires_at.astimezone(tz=None).replace(tzinfo=None)
+    owner = db.scalar(
+        select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == finding.workspace_id,
+            WorkspaceMember.user_id == payload.owner_id,
+        )
+    )
+    if owner is None:
+        raise bad_request("Suppression owner must be a member of this workspace")
+    expires_at = as_utc(payload.expires_at)
+    if expires_at is not None:
+        expires_at = expires_at.replace(tzinfo=None)
+    if expires_at is None or expires_at <= utcnow():
+        raise bad_request("Suppression expiry must be in the future")
     suppression = Suppression(
         finding_id=finding.id,
         reason=payload.reason[:2000],
         scope="finding",
         created_by_id=context.user.id,
+        owner_id=payload.owner_id,
         expires_at=expires_at,
     )
     db.add(suppression)
@@ -546,15 +562,128 @@ def create_suppression(
         action="finding.suppressed",
         target_type="finding",
         target_id=finding.id,
-        metadata={"reason": payload.reason[:500], "expires_at": iso(expires_at)},
+        metadata={
+            "owner_id": payload.owner_id,
+            "reason": payload.reason[:500],
+            "expires_at": iso(expires_at),
+        },
         ip_address=client_ip(request),
     )
     db.commit()
     return {
         "id": suppression.id,
         "reason": suppression.reason,
+        "owner_id": suppression.owner_id,
         "expires_at": iso(suppression.expires_at),
         "created_at": iso(suppression.created_at),
+    }
+
+
+@router.post("/findings/{finding_id}/remediation-verifications", status_code=202)
+def request_remediation_verification(
+    finding_id: str,
+    payload: RemediationVerificationCreate,
+    request: Request,
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    finding, repository = _require_finding(db, context.user, finding_id)
+    require_workspace(db, context.user, finding.workspace_id, Role.DEVELOPER)
+    scanner = finding.category
+    if scanner not in {"dependency", "secret", "sast"}:
+        raise bad_request("This finding has no supported scanner for verification")
+    if repository.status not in {"ready", "scanned"}:
+        raise bad_request("The repository must finish indexing before verification")
+    active_scan = db.scalar(
+        select(Scan).where(
+            Scan.repository_id == repository.id,
+            Scan.status.in_(["queued", "running"]),
+        )
+    )
+    if active_scan:
+        raise bad_request("A scan is already queued or running for this repository")
+    from repozen.services.repositories import latest_snapshot
+
+    snapshot = latest_snapshot(db, repository.id)
+    if snapshot is None or snapshot.status != "ready":
+        raise bad_request("The repository must finish indexing before verification")
+    scan = Scan(
+        workspace_id=repository.workspace_id,
+        repository_id=repository.id,
+        commit_sha=snapshot.commit_sha,
+        trigger="remediation_verification",
+        status="queued",
+        scanners=[scanner],
+        created_by_id=context.user.id,
+        stats={},
+    )
+    db.add(scan)
+    db.flush()
+    verification = RemediationVerification(
+        finding_id=finding.id,
+        workspace_id=finding.workspace_id,
+        repository_id=repository.id,
+        scan_id=scan.id,
+        requested_by_id=context.user.id,
+        note=(payload.note or "").strip(),
+    )
+    db.add(verification)
+    db.flush()
+    record_audit(
+        db,
+        workspace_id=finding.workspace_id,
+        actor=context.user,
+        action="finding.remediation_verification_requested",
+        target_type="finding",
+        target_id=finding.id,
+        metadata={"verification_id": verification.id, "scan_id": scan.id, "scanner": scanner},
+        ip_address=client_ip(request),
+    )
+    job = enqueue_job(
+        db,
+        job_type="run_scan",
+        payload={"scan_id": scan.id},
+        workspace_id=repository.workspace_id,
+        repository_id=repository.id,
+        created_by_id=context.user.id,
+        message="Queued for remediation verification",
+    )
+    return {
+        "id": verification.id,
+        "finding_id": finding.id,
+        "scan_id": scan.id,
+        "status": verification.status,
+        "scanner": scanner,
+        "job_id": job.id,
+    }
+
+
+@router.get("/findings/{finding_id}/remediation-verifications")
+def list_remediation_verifications(
+    finding_id: str,
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    finding, _repository = _require_finding(db, context.user, finding_id)
+    verifications = db.scalars(
+        select(RemediationVerification)
+        .where(RemediationVerification.finding_id == finding.id)
+        .order_by(RemediationVerification.created_at.desc())
+        .limit(100)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": item.id,
+                "scan_id": item.scan_id,
+                "status": item.status,
+                "evidence": item.evidence or {},
+                "note": item.note,
+                "created_at": iso(item.created_at),
+                "completed_at": iso(item.completed_at),
+            }
+            for item in verifications
+        ]
     }
 
 
@@ -600,6 +729,7 @@ def get_finding_history(
 def revoke_suppression(
     finding_id: str,
     suppression_id: str,
+    request: Request,
     context: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -611,6 +741,16 @@ def revoke_suppression(
     suppression.revoked_at = utcnow()
     finding.suppressed_until = None
     finding.updated_at = utcnow()
+    record_audit(
+        db,
+        workspace_id=finding.workspace_id,
+        actor=context.user,
+        action="finding.suppression_revoked",
+        target_type="finding",
+        target_id=finding.id,
+        metadata={"suppression_id": suppression.id},
+        ip_address=client_ip(request),
+    )
     db.commit()
     return {"ok": True}
 

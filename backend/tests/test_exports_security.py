@@ -38,6 +38,24 @@ def test_csv_export_preserves_ordinary_text() -> None:
     )
 
 
+def test_csv_export_includes_provenance_without_faking_a_finding() -> None:
+    provenance = {
+        "commit_sha": "a" * 40,
+        "coverage_complete": False,
+        "scanner_runs": [{"scanner": "sast", "status": "degraded"}],
+    }
+
+    rows = list(
+        csv.DictReader(
+            io.StringIO(render_csv([], provenance=provenance).decode("utf-8"), newline="")
+        )
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["record_type"] == "provenance"
+    assert json.loads(rows[0]["scan_provenance_json"]) == provenance
+
+
 def test_html_report_escapes_untrusted_finding_and_provenance_text() -> None:
     payload = '<script>alert("xss")</script><img src=x onerror=alert(1)>'
     rendered = render_html(
@@ -54,13 +72,18 @@ def test_html_report_escapes_untrusted_finding_and_provenance_text() -> None:
         title=payload,
         workspace_id=payload,
         generated_by=payload,
-        provenance={"limitations": [payload]},
+        provenance={
+            "limitations": [payload],
+            "coverage_complete": False,
+            "scanner_runs": [{"scanner": payload, "status": "degraded", "warnings": [payload]}],
+        },
     ).decode("utf-8")
 
     assert "<script>" not in rendered
     assert "<img src=x" not in rendered
     assert "&lt;script&gt;" in rendered
     assert "&lt;img src=x onerror=alert(1)&gt;" in rendered
+    assert "Scan Coverage</strong>: incomplete" in rendered
 
 
 def test_sarif_export_encodes_paths_and_ignores_invalid_line_numbers() -> None:

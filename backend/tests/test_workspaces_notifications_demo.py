@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from conftest import csrf_headers, register, synthetic_github_token, workspace_id
 from fastapi.testclient import TestClient
 
+from repozen.config import get_settings
+from repozen.db import session_scope
 from repozen.demo import seed_demo_workspace
 from repozen.jobs.queue import wait_for_job
 from repozen.models import Job, Repository, Scan
@@ -226,11 +230,14 @@ def test_github_integration_connect_update_disconnect(
             "auto_scan": True,
             "post_pr_summary": False,
         },
-        headers=hdrs,
+        headers={**hdrs, "Host": "spoof.invalid"},
     )
     assert conn.status_code == 200, conn.text
     assert conn.json()["connected"] is True
     assert conn.json()["webhook_secret"]
+    assert conn.json()["webhook_url"] == (
+        f"{get_settings().public_web_url}{API}/webhooks/github"
+    )
 
     repos = client.get(f"{API}/workspaces/{ws}/integrations/github/repositories")
     assert repos.status_code == 200
@@ -277,6 +284,40 @@ def test_trace_context_and_health_metrics_headers(client: TestClient) -> None:
     assert payload["service"] == "repozen-api"
     assert "jobs" in payload
     assert "queue_depth" in payload["jobs"]
+
+
+def test_metrics_expose_stale_jobs_and_scanner_statuses(client: TestClient) -> None:
+    now = datetime.now(UTC).replace(tzinfo=None)
+    running_age = timedelta(seconds=get_settings().job_timeout_seconds + 10)
+    with session_scope() as db:
+        db.add(
+            Job(
+                type="index_repository",
+                status="queued",
+                payload={},
+                created_at=now - timedelta(minutes=10),
+            )
+        )
+        db.add(
+            Job(
+                type="run_scan",
+                status="running",
+                payload={},
+                created_at=now - running_age,
+                started_at=now - running_age,
+            )
+        )
+        db.commit()
+
+    metrics = client.get("/metrics")
+    assert metrics.status_code == 200
+    jobs = metrics.json()["jobs"]
+    assert jobs["by_type_status"]["index_repository"]["queued"] == 1
+    assert jobs["oldest_queued_age_seconds"] >= 300
+    assert jobs["stuck_queued_count"] == 1
+    assert jobs["oldest_running_age_seconds"] >= get_settings().job_timeout_seconds
+    assert jobs["stuck_running_count"] == 1
+    assert "scanner_runs_by_status" in metrics.json()["scans"]
 
 
 def test_request_correlation_headers_are_bounded_and_security_headers_survive_rejection(

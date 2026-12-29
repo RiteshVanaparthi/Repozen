@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 
 from fastapi import APIRouter, Depends, Request, status
@@ -19,6 +20,7 @@ from repozen.integrations.github import (
     GitHubError,
     get_authenticated_user,
     list_repositories,
+    validate_full_name,
     verify_webhook_signature,
 )
 from repozen.jobs.queue import enqueue_job
@@ -33,6 +35,31 @@ router = APIRouter(tags=["integrations"])
 public_router = APIRouter(tags=["webhooks"])
 
 MAX_WEBHOOK_BYTES = 5 * 1024 * 1024
+
+
+def _webhook_url() -> str:
+    settings = get_settings()
+    return f"{settings.public_web_url.rstrip('/')}{settings.api_prefix}/webhooks/github"
+
+
+async def _read_webhook_body(request: Request) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_length = int(content_length)
+        except ValueError as exc:
+            raise bad_request("Invalid webhook Content-Length") from exc
+        if declared_length < 0:
+            raise bad_request("Invalid webhook Content-Length")
+        if declared_length > MAX_WEBHOOK_BYTES:
+            raise ApiError(413, "payload_too_large", "Webhook payload is too large")
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_WEBHOOK_BYTES:
+            raise ApiError(413, "payload_too_large", "Webhook payload is too large")
+        body.extend(chunk)
+    return bytes(body)
 
 
 def _github_integration(db: Session, workspace_id: str) -> Integration | None:
@@ -107,9 +134,7 @@ def connect_github_integration(
     )
     db.commit()
     data = integration_dict(integration)
-    data["webhook_url"] = (
-        str(request.base_url).rstrip("/") + f"{get_settings().api_prefix}/webhooks/github"
-    )
+    data["webhook_url"] = _webhook_url()
     if generated_secret:
         data["webhook_secret"] = generated_secret
         notice = "This secret is shown once. Store it in the GitHub webhook configuration."
@@ -148,9 +173,7 @@ def update_github_integration(
     )
     db.commit()
     data = integration_dict(integration)
-    data["webhook_url"] = (
-        str(request.base_url).rstrip("/") + f"{get_settings().api_prefix}/webhooks/github"
-    )
+    data["webhook_url"] = _webhook_url()
     if generated_secret:
         data["webhook_secret"] = generated_secret
     return data
@@ -247,9 +270,7 @@ def _verify_any(secrets_found: list[str], body: bytes, signature: str | None) ->
 @public_router.post("/webhooks/github", status_code=status.HTTP_202_ACCEPTED)
 async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dict:
     enforce_rate_limit(request, "github-webhook", limit=120, window=60)
-    body = await request.body()
-    if len(body) > MAX_WEBHOOK_BYTES:
-        raise ApiError(413, "payload_too_large", "Webhook payload is too large")
+    body = await _read_webhook_body(request)
     delivery_id = request.headers.get("X-GitHub-Delivery")
     event = request.headers.get("X-GitHub-Event", "")
     signature = request.headers.get("X-Hub-Signature-256")
@@ -347,8 +368,31 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
             db.commit()
             return {"ok": True, "ignored": True}
         pr_number = int(pr.get("number") or payload.get("number") or 0)
-        head_ref = str(((pr.get("head") or {}).get("ref")) or repository.default_branch)
-        repository.settings = {**(repository.settings or {}), "ref": head_ref}
+        head = pr.get("head")
+        head_repo = head.get("repo") if isinstance(head, dict) else None
+        source_full_name = (
+            str(head_repo.get("full_name") or "") if isinstance(head_repo, dict) else ""
+        )
+        head_sha = str(head.get("sha") or "") if isinstance(head, dict) else ""
+        head_ref = str(head.get("ref") or "") if isinstance(head, dict) else ""
+        base = pr.get("base")
+        base_sha = str(base.get("sha") or "") if isinstance(base, dict) else ""
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", base_sha):
+            base_sha = ""
+        try:
+            validate_full_name(source_full_name)
+        except ApiError:
+            source_full_name = ""
+        if (
+            pr_number <= 0
+            or not source_full_name
+            or not re.fullmatch(r"[0-9a-fA-F]{40}", head_sha)
+        ):
+            record.status = "ignored"
+            record.error = "Pull request head repository or commit is unavailable"
+            record.processed_at = utcnow()
+            db.commit()
+            return {"ok": True, "ignored": True}
         repository.status = "indexing"
         job = enqueue_job(
             db,
@@ -358,11 +402,19 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
                 "scan_after": True,
                 "trigger": "pull_request",
                 "pr_number": pr_number,
+                "head_ref": head_ref,
+                "head_sha": head_sha,
+                "base_sha": base_sha,
+                "source_full_name": source_full_name,
+                "source_ref": head_sha,
             },
             workspace_id=repository.workspace_id,
             repository_id=repository.id,
             created_by_id=None,
             message=f"Queued by GitHub PR #{pr_number}",
+            dedupe_key=(
+                f"pull_request:{pr_number}:{source_full_name.lower()}:{head_sha.lower()}"
+            ),
             dedupe=True,
         )
         record.status = "queued"
@@ -420,6 +472,7 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
         repository_id=repository.id,
         created_by_id=None,
         message="Queued by GitHub push",
+        dedupe_key=f"push:{expected_branch}:{after}",
         dedupe=True,
     )
     record.status = "queued"

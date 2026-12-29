@@ -65,9 +65,15 @@ def enforce_rate_limit(
 
 def enforce_login_rate_limit(request: Request, email: str) -> None:
     settings = get_settings()
-    key = f"login:{email.lower()}"
-    allowed, retry_after = rate_limiter.check(
-        key, settings.login_rate_limit, settings.login_rate_window_seconds
+    account_allowed, account_retry_after = rate_limiter.check(
+        f"login:account:{email.lower()}",
+        settings.login_rate_limit,
+        settings.login_rate_window_seconds,
     )
-    if not allowed:
-        raise rate_limited(retry_after)
+    ip_allowed, ip_retry_after = rate_limiter.check(
+        f"login:ip:{client_ip(request)}",
+        settings.login_ip_rate_limit,
+        settings.login_ip_rate_window_seconds,
+    )
+    if not account_allowed or not ip_allowed:
+        raise rate_limited(max(account_retry_after, ip_retry_after))

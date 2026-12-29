@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -32,6 +32,7 @@ RUN groupadd --gid 10001 repozen \
 
 COPY backend/pyproject.toml /app/backend/pyproject.toml
 COPY backend/requirements.lock /app/backend/requirements.lock
+COPY backend/requirements-semgrep.lock /app/backend/requirements-semgrep.lock
 COPY backend/repozen /app/backend/repozen
 COPY backend/alembic.ini /app/backend/alembic.ini
 COPY backend/alembic /app/backend/alembic
@@ -39,7 +40,7 @@ COPY backend/alembic /app/backend/alembic
 WORKDIR /app/backend
 RUN pip install --require-hashes -r requirements.lock \
     && pip install --no-deps . \
-    && pip install semgrep==1.189.0
+    && pip install --require-hashes -r requirements-semgrep.lock
 
 RUN mkdir -p /app/data/uploads /app/data/repos /app/data/tmp \
     && chown -R repozen:repozen /app

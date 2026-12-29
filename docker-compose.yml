@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-repozen}
@@ -8,6 +8,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-repozen}
     volumes:
       - repozen_pgdata:/var/lib/postgresql/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,size=16m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-repozen} -d ${POSTGRES_DB:-repozen}"]
       interval: 10s
@@ -15,11 +19,14 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - repozen_redis:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -63,10 +70,16 @@ services:
       REPOZEN_MAIL_TIMEOUT_SECONDS: ${REPOZEN_MAIL_TIMEOUT_SECONDS:-10}
     volumes:
       - repozen_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
     ports:
       - "127.0.0.1:${REPOZEN_API_HOST_PORT:-8000}:8000"
     security_opt:
       - no-new-privileges:true
+    networks:
+      - default
+      - ollama_internal
 
   worker:
     build:
@@ -105,6 +118,9 @@ services:
       REPOZEN_OLLAMA_BASE_URL: ${REPOZEN_OLLAMA_BASE_URL:-http://ollama:11434}
     volumes:
       - repozen_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -115,6 +131,9 @@ services:
           cpus: "2.0"
           memory: 2G
           pids: 256
+    networks:
+      - default
+      - ollama_internal
 
   migrate:
     build:
@@ -140,6 +159,9 @@ services:
       REPOZEN_MAIL_PORT: ${REPOZEN_MAIL_PORT:-587}
       REPOZEN_MAIL_FROM: ${REPOZEN_MAIL_FROM:-}
       REPOZEN_MAIL_SECURITY: ${REPOZEN_MAIL_SECURITY:-starttls}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     command: ["alembic", "upgrade", "head"]
 
   web:
@@ -152,20 +174,31 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${REPOZEN_WEB_HOST_PORT:-8080}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/cache/nginx:rw,noexec,nosuid,size=32m
     security_opt:
       - no-new-privileges:true
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.6.8@sha256:50ab2378567a62b811a2967759dd91f254864c3495cbe50576bd8a85bc6edd56
     profiles: ["ai"]
     restart: unless-stopped
     volumes:
       - repozen_ollama:/root/.ollama
-    ports:
-      - "11434:11434"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    networks:
+      - ollama_internal
 
 volumes:
   repozen_pgdata:
   repozen_redis:
   repozen_data:
   repozen_ollama:
+
+networks:
+  ollama_internal:
+    internal: true

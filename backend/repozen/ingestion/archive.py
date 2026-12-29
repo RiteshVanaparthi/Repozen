@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import struct
 import tarfile
 import time
 import zipfile
@@ -19,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from repozen.config import get_settings
 
 CHUNK_SIZE = 1024 * 1024
+MAX_ZIP_DIRECTORY_BYTES = 64 * 1024 * 1024
 
 
 class ArchiveSecurityError(Exception):
@@ -126,6 +128,55 @@ def _write_stream(stream, target: Path, max_bytes: int) -> int:
     return written
 
 
+def _zip_entry_count(source: Path) -> int:
+    file_size = source.stat().st_size
+    tail_size = min(file_size, 65_557 + 20)
+    with source.open("rb") as archive_file:
+        archive_file.seek(file_size - tail_size)
+        tail = archive_file.read(tail_size)
+
+        search_end = len(tail)
+        eocd_offset = -1
+        while True:
+            candidate = tail.rfind(b"PK\x05\x06", 0, search_end)
+            if candidate < 0:
+                break
+            if candidate + 22 <= len(tail):
+                comment_size = struct.unpack_from("<H", tail, candidate + 20)[0]
+                if candidate + 22 + comment_size == len(tail):
+                    eocd_offset = candidate
+                    break
+            search_end = candidate
+        if eocd_offset < 0:
+            raise ArchiveSecurityError("Invalid ZIP archive: end record not found")
+
+        entry_count = struct.unpack_from("<H", tail, eocd_offset + 10)[0]
+        directory_size = struct.unpack_from("<I", tail, eocd_offset + 12)[0]
+        if entry_count == 0xFFFF or directory_size == 0xFFFFFFFF:
+            absolute_eocd = file_size - tail_size + eocd_offset
+            if absolute_eocd < 20:
+                raise ArchiveSecurityError("Invalid ZIP archive: ZIP64 locator not found")
+            archive_file.seek(absolute_eocd - 20)
+            locator = archive_file.read(20)
+            if len(locator) != 20 or locator[:4] != b"PK\x06\x07":
+                raise ArchiveSecurityError("Invalid ZIP archive: ZIP64 locator not found")
+            zip64_offset = struct.unpack_from("<Q", locator, 8)[0]
+            archive_file.seek(zip64_offset)
+            zip64_record = archive_file.read(56)
+            if (
+                len(zip64_record) != 56
+                or zip64_record[:4] != b"PK\x06\x06"
+                or struct.unpack_from("<Q", zip64_record, 4)[0] < 44
+            ):
+                raise ArchiveSecurityError("Invalid ZIP archive: invalid ZIP64 end record")
+            entry_count = struct.unpack_from("<Q", zip64_record, 32)[0]
+            directory_size = struct.unpack_from("<Q", zip64_record, 40)[0]
+
+    if directory_size > MAX_ZIP_DIRECTORY_BYTES:
+        raise ArchiveSecurityError("Archive central directory exceeds the safety limit")
+    return entry_count
+
+
 def extract_zip(
     source: Path,
     destination: Path,
@@ -138,10 +189,10 @@ def extract_zip(
     destination.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     try:
+        if _zip_entry_count(source) > limits.max_files + 1000:
+            raise ArchiveSecurityError("Archive contains too many entries")
         with zipfile.ZipFile(source) as archive:
             infos = archive.infolist()
-            if len(infos) > limits.max_files + 1000:
-                raise ArchiveSecurityError("Archive contains too many entries")
             files = [i for i in infos if not i.is_dir()]
             names: list[str] = []
             validated: list[tuple[zipfile.ZipInfo, str]] = []
@@ -209,9 +260,12 @@ def extract_tar_gz(
     started = time.monotonic()
     try:
         with tarfile.open(source, mode="r:gz") as archive:
-            members = archive.getmembers()
-            if len(members) > limits.max_files + 1000:
-                raise ArchiveSecurityError("Archive contains too many entries")
+            members: list[tarfile.TarInfo] = []
+            max_entries = limits.max_files + 1000
+            for member in archive:
+                if len(members) >= max_entries:
+                    raise ArchiveSecurityError("Archive contains too many entries")
+                members.append(member)
             files: list[tuple[tarfile.TarInfo, str]] = []
             names: list[str] = []
             for member in members:

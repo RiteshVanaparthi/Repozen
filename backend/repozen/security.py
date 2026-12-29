@@ -172,18 +172,27 @@ class RateLimiter:
     process deployments and is documented as such.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_fallback_keys: int = 10_000, redis_retry_seconds: int = 5) -> None:
         self._lock = threading.Lock()
         self._windows: dict[str, deque[float]] = {}
+        self._window_seconds: dict[str, int] = {}
         self._redis: Any | None = None
-        self._redis_checked = False
+        self._redis_retry_at = 0.0
+        self._redis_retry_seconds = redis_retry_seconds
+        self._max_fallback_keys = max_fallback_keys
+        self._last_cleanup = 0.0
 
     def _get_redis(self) -> Any | None:
-        if self._redis_checked:
-            return self._redis
-        self._redis_checked = True
-        url = get_settings().redis_url
-        if url:
+        with self._lock:
+            if self._redis is not None:
+                return self._redis
+            now = time.monotonic()
+            if now < self._redis_retry_at:
+                return None
+            url = get_settings().redis_url
+            if not url:
+                self._redis_retry_at = now + self._redis_retry_seconds
+                return None
             try:
                 import redis
 
@@ -191,12 +200,26 @@ class RateLimiter:
                 client.ping()
                 self._redis = client
             except Exception:
+                self._redis_retry_at = now + self._redis_retry_seconds
                 logger.warning(
                     "Redis rate limiting unavailable; using in-process fallback",
                     exc_info=True,
                 )
-                self._redis = None
-        return self._redis
+            return self._redis
+
+    def _prune_fallback(self, now: float, *, force: bool = False) -> None:
+        if (
+            not force
+            and now - self._last_cleanup < 60
+            and len(self._windows) < self._max_fallback_keys
+        ):
+            return
+        for stale_key, window in list(self._windows.items()):
+            retention = self._window_seconds.get(stale_key, 0)
+            if not window or now - window[-1] >= retention:
+                self._windows.pop(stale_key, None)
+                self._window_seconds.pop(stale_key, None)
+        self._last_cleanup = now
 
     def check(self, key: str, limit: int, window_seconds: int) -> tuple[bool, int]:
         """Return (allowed, retry_after_seconds)."""
@@ -213,6 +236,10 @@ class RateLimiter:
                     return False, window_seconds
                 return True, 0
             except Exception:
+                with self._lock:
+                    if self._redis is client:
+                        self._redis = None
+                    self._redis_retry_at = time.monotonic() + self._redis_retry_seconds
                 logger.warning(
                     "Redis rate limit operation failed; using in-process fallback",
                     exc_info=True,
@@ -220,17 +247,27 @@ class RateLimiter:
         now = time.monotonic()
         cutoff = now - window_seconds
         with self._lock:
-            window = self._windows.setdefault(key, deque())
+            self._prune_fallback(now)
+            window = self._windows.get(key)
+            if window is None:
+                if len(self._windows) >= self._max_fallback_keys:
+                    self._prune_fallback(now, force=True)
+                if len(self._windows) >= self._max_fallback_keys:
+                    return False, window_seconds
+                window = deque()
+                self._windows[key] = window
+                self._window_seconds[key] = window_seconds
+            else:
+                self._window_seconds[key] = max(
+                    self._window_seconds.get(key, 0), window_seconds
+                )
             while window and window[0] < cutoff:
                 window.popleft()
             if len(window) >= limit:
                 retry = max(1, int(window_seconds - (now - window[0])))
                 return False, retry
             window.append(now)
-            if len(self._windows) > 10_000:
-                for stale_key in list(self._windows)[:1000]:
-                    if not self._windows[stale_key]:
-                        del self._windows[stale_key]
+            self._prune_fallback(now)
         return True, 0
 
 

@@ -656,10 +656,12 @@ export function SettingsPage() {
             {aiProvider !== "disabled" && (
               <>
                 <div>
-                  <label className="mb-1 block font-medium">Base URL</label>
+                  <label className="mb-1 block font-medium">
+                    {aiProvider === "ollama" ? "Base URL (managed by deployment)" : "Base URL"}
+                  </label>
                   <input
                     required
-                    disabled={!canManage}
+                    disabled={!canManage || aiProvider === "ollama"}
                     value={aiUrl}
                     onChange={(e) => setAiUrl(e.target.value)}
                     placeholder={
@@ -667,6 +669,12 @@ export function SettingsPage() {
                     }
                     className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   />
+                  {aiProvider === "ollama" && (
+                    <p className="mt-1 text-slate-500">
+                      Configure the Ollama endpoint with REPOZEN_OLLAMA_BASE_URL on the Repozen
+                      server.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block font-medium">Model</label>

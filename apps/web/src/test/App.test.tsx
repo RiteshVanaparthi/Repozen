@@ -11,8 +11,9 @@ import { DashboardPage } from "../pages/DashboardPage";
 import { FindingsPage } from "../pages/FindingsPage";
 import { FindingDetailPage } from "../pages/FindingDetailPage";
 import { AIAssistantPage } from "../pages/AIAssistantPage";
+import { SettingsPage } from "../pages/SettingsPage";
 import { ErrorBanner, PermissionDeniedBanner } from "../components/ui";
-import { ApiRequestError } from "../lib/api";
+import { ApiRequestError, apiFetch } from "../lib/api";
 
 function renderWithRouter(ui: React.ReactNode, initialEntries = ["/"]) {
   const qc = new QueryClient({
@@ -494,5 +495,239 @@ describe("Repozen Frontend Component Suite", () => {
     expect(screen.getByText("Permission required")).toBeInTheDocument();
     render(<PermissionDeniedBanner message="Access denied" />);
     expect(screen.getByText("Access denied")).toBeInTheDocument();
+  });
+
+  it("keeps Ollama base URL read-only and managed by deployment in settings", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "owner@example.com", name: "Owner", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "csrf-owner",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/ai/config")) {
+          return new Response(
+            JSON.stringify({
+              provider: "ollama",
+              base_url: "http://ollama:11434",
+              model: "llama3.1",
+              external_enabled: false,
+              disclosure_acknowledged: false,
+              api_key_configured: false,
+              available: true,
+              reason: "",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/notifications/settings")) {
+          return new Response(
+            JSON.stringify({
+              notify_severity: "high",
+              email_enabled: false,
+              smtp_configured: false,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/workspaces/w1")) {
+          return new Response(
+            JSON.stringify({
+              id: "w1",
+              name: "Core",
+              slug: "core",
+              role: "owner",
+              settings: { retention_days: 90, allow_external_ai: false },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<SettingsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "AI & Privacy" }));
+    expect(
+      await screen.findByText(/Configure the Ollama endpoint with REPOZEN_OLLAMA_BASE_URL/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Base URL \(managed by deployment\)/i)).toBeInTheDocument();
+  });
+
+  it("displays commit-pinned citations and redacted payload preview in AI assistant", async () => {
+    const commitSha = "abcdef1234567890abcdef1234567890abcdef12";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "csrf-1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/ai/config")) {
+          return new Response(
+            JSON.stringify({
+              provider: "ollama",
+              base_url: "http://ollama:11434",
+              model: "llama3.1",
+              external_enabled: false,
+              disclosure_acknowledged: false,
+              api_key_configured: false,
+              available: true,
+              reason: "",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/repositories") && !url.includes("/scans")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "r1",
+                  name: "demo",
+                  full_name: "acme/demo",
+                  status: "ready",
+                  provider: "upload",
+                  default_branch: "main",
+                  visibility: "private",
+                  created_at: "2026-01-01Z",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/ai/answer") && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              answer: "Outbound payload preview generated.",
+              provider: "ollama",
+              model: "llama3.1",
+              external: false,
+              preview_only: true,
+              insufficient_evidence: false,
+              disclaimer: "AI output may be inaccurate.",
+              outbound_payload: [{ role: "user", content: "token=[REDACTED]" }],
+              citations: [
+                {
+                  id: "C1",
+                  path: "src/auth.py",
+                  language: "Python",
+                  start_line: 10,
+                  end_line: 18,
+                  excerpt: "def login():\n    pass",
+                  commit_sha: commitSha,
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<AIAssistantPage />);
+    const repoSelect = await screen.findByRole("combobox");
+    await userEvent.selectOptions(repoSelect, "r1");
+    await userEvent.click(screen.getByLabelText(/Preview outbound payload only/i));
+    await userEvent.type(
+      screen.getByPlaceholderText(/Where is authentication handled/i),
+      "How does login work?",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^Preview$/i }));
+
+    expect(await screen.findByText("Redacted Outbound Payload Preview")).toBeInTheDocument();
+    expect(screen.getByText(/\[C1\] src\/auth\.py:10-18/)).toBeInTheDocument();
+    expect(screen.getByText(/abcdef123456/)).toBeInTheDocument();
+    expect(screen.getByText(/\[REDACTED\]/)).toBeInTheDocument();
+  });
+
+  it("renders notification severity and SMTP status messaging on settings page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "owner@example.com", name: "Owner", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "csrf-owner",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/notifications/settings")) {
+          return new Response(
+            JSON.stringify({
+              notify_severity: "critical",
+              email_enabled: true,
+              email_configured: true,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/ai/config")) {
+          return new Response(
+            JSON.stringify({
+              provider: "disabled",
+              available: false,
+              external_enabled: false,
+              disclosure_acknowledged: false,
+              api_key_configured: false,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<SettingsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Notifications" }));
+    expect(
+      await screen.findByText(/Delivery is queued securely and retried automatically/i),
+    ).toBeInTheDocument();
+  });
+
+  it("normalizes structured API error contracts on mutation requests", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.credentials).toBe("include");
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: "invalid_ai_url",
+            message: "External AI base URL must resolve to a public host",
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      apiFetch("/workspaces/w1/ai/config", {
+        method: "PUT",
+        body: JSON.stringify({ provider: "openai_compatible", base_url: "http://127.0.0.1" }),
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_ai_url",
+    });
   });
 });

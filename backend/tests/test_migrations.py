@@ -51,6 +51,7 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch) -> None:
             "finding_state_history",
             "finding_comments",
             "suppressions",
+            "remediation_verifications",
             "ai_provider_configs",
             "ai_request_audits",
             "integrations",

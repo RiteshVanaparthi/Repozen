@@ -14,6 +14,7 @@ All endpoints are versioned under `/api/v1`. Interactive OpenAPI docs are availa
 ## Workspaces, Members & Audit
 - `GET/POST /api/v1/workspaces`, `GET/PATCH/DELETE /api/v1/workspaces/{id}`
 - `PATCH /api/v1/workspaces/{id}/settings`
+- Workspace settings may include a `security_policy` with a severity threshold, blocked license identifiers, unknown-license handling, and required scanners. Completed scan responses expose policy status, violations, and per-scanner coverage in `scan.stats.security_policy`.
 - `GET /api/v1/workspaces/{id}/members`, `PATCH/DELETE /api/v1/workspaces/{id}/members/{member_id}`
 - `GET/POST /api/v1/workspaces/{id}/invitations`, `DELETE /api/v1/workspaces/{id}/invitations/{invitation_id}`
 - Invitation creation reports `email_delivery` as `queued` or `not_configured`; the token-bearing URL is returned only in non-production environments when email is unavailable. Queued messages retry automatically and a revoked or accepted invitation's unsent email is discarded.
@@ -39,7 +40,8 @@ All endpoints are versioned under `/api/v1`. Interactive OpenAPI docs are availa
 ## Findings, Exports & Reports
 - `GET /api/v1/workspaces/{id}/findings`, `PATCH /api/v1/workspaces/{id}/findings/bulk`, `GET /api/v1/workspaces/{id}/findings/stats`
 - `GET /api/v1/repositories/{id}/findings`
-- `GET/PATCH /api/v1/findings/{id}`, `GET /api/v1/findings/{id}/history`, `GET/POST /api/v1/findings/{id}/comments`, `POST/DELETE /api/v1/findings/{id}/suppressions`
+- `GET/PATCH /api/v1/findings/{id}`, `GET /api/v1/findings/{id}/history`, `GET/POST /api/v1/findings/{id}/comments`, `POST/DELETE /api/v1/findings/{id}/suppressions` (creation requires a workspace-member `owner_id`, reason, and future `expires_at`)
+- `POST /api/v1/findings/{id}/remediation-verifications`, `GET /api/v1/findings/{id}/remediation-verifications` — queue the finding's scanner and review the auditable result. A finding is marked fixed by this flow only after a successful matching scanner run has no occurrence; failed or degraded reruns are inconclusive.
 - `POST /api/v1/workspaces/{id}/exports` (`csv`, `json`, `sarif`), `POST /api/v1/workspaces/{id}/reports` (`json`, `csv`, `sarif`, `html`, `pdf`)
 
 ## AI, GitHub & Notifications

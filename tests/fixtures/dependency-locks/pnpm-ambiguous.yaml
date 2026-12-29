@@ -1,0 +1,20 @@
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      parent:
+        specifier: 1.0.0
+        version: 1.0.0
+packages:
+  parent@1.0.0:
+    resolution: {integrity: sha512-parent}
+  shared@1.0.0(peer@alpha):
+    resolution: {integrity: sha512-shared-a}
+  shared@1.0.0(peer@beta):
+    resolution: {integrity: sha512-shared-b}
+snapshots:
+  parent@1.0.0:
+    dependencies:
+      shared: 1.0.0
+  shared@1.0.0(peer@alpha): {}
+  shared@1.0.0(peer@beta): {}

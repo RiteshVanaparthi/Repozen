@@ -1,4 +1,6 @@
-# Repozen Audit & Production Progress
+# Repozen Audit & Production Progress (Historical Baseline — Dec 2026)
+
+> **Note:** This document preserves the **2026-12-10** baseline audit record and finding register. For the current branch status, latest fixes, and verified test counts, see [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md).
 
 Audit started **2026-12-10** against the existing `main` branch.
 
