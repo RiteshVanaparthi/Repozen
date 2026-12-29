@@ -10,4 +10,4 @@
 - **Archive rejected during upload:** Check `REPOZEN_UPLOAD_MAX_MB` (default 50 MB), compression ratio (`200`), entry count (`20000`), and ensure the ZIP contains no symlinks or `..` traversal paths.
 
 ## Frontend / CSRF Errors
-- **`403 csrf_failed` or `origin_not_allowed`:** Ensure `REPOZEN_ALLOWED_ORIGINS` and `REPOZEN_PUBLIC_WEB_URL` match your browser URL (e.g. `http://localhost:5173` in dev or `http://localhost:8080` in Docker).
+- **`403 csrf_failed` or `origin_not_allowed`:** Ensure `REPOZEN_ALLOWED_ORIGINS` and `REPOZEN_PUBLIC_WEB_URL` match the browser URL (e.g. `http://localhost:5173` in dev or `http://localhost:8080` in Docker).

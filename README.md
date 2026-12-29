@@ -1,7 +1,7 @@
 
 # Repozen
 
-**Understand your code. Find risk. Fix with confidence.**
+**Understand code. Find risk. Fix with confidence.**
 
 Repozen is an AI-assisted repository intelligence and application security platform built as a modular monolith (FastAPI + PostgreSQL + Redis/RQ + React/TypeScript/Vite).
 

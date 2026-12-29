@@ -1,7 +1,7 @@
 # Repozen — Project Progress
 
 **Repository:** `https://github.com/RiteshVanaparthi/Repozen`  
-**Status:** All audit fixes and production-readiness improvements are implemented on branch `codex/supply-chain-gates` (synced with `origin/main` `c4327fe`). Historical 2026-12-10 audit notes remain preserved in [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md).
+**Status:** Active development on branch `codex/supply-chain-gates` (previously synced with `origin/main` at `93f263e`, where CI runs [`52577988917`](https://github.com/RiteshVanaparthi/Repozen/actions/runs/52577988917) and [`52577982372`](https://github.com/RiteshVanaparthi/Repozen/actions/runs/52577982372) passed all 4 jobs). Follow-up hardening, UI redesign, copy cleanup, and bug fixes are verified locally and tracked on `codex/supply-chain-gates`. Historical 2026-12-10 audit notes remain preserved in [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md).
 
 ## Phase Summary
 
@@ -19,14 +19,17 @@
 | **Production Readiness Audit (2026-12-10)** | Independent branch/remote check, documentation review, baseline test runs, feature inventory and prioritized findings | **Completed** | Starting SHA `4fc1e93`; remote matched; latest baseline CI `48359977322` passed. Details and evidence: [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md) |
 | **Production Readiness Continuation** | Close security/supply-chain, AI privacy, operations/recovery and product gaps from the audit | **In progress** | Browser critical journey is now verified; remaining work is tracked in [AUDIT_AND_PROGRESS.md](AUDIT_AND_PROGRESS.md). |
 
-| **Audit Remediation & Hardening (2026-12-29)** | SSRF hardening for AI/Ollama URLs + allowlist, internal-only Ollama Compose network & digest pins, immutable PR webhook contexts + fork PR support + dedupe keys, public webhook URL from `REPOZEN_PUBLIC_WEB_URL`, dual IP+account rate limiting & Redis recovery, streaming archive/webhook ingestion limits, hybrid AI RAG + commit-pinned citations + output sanitization/adversarial eval, reachability analysis, first-class PR workflow, security policies & remediation verification, Yarn/pnpm lockfile parsers, hash-locked Semgrep, alert rules, release workflow, expanded frontend & backend tests | **Completed** | See verification section below; all items verified locally with `ruff`, `mypy`, `pytest --cov`, `tsc`, `eslint`, `vitest`, `vite build`, and `docker compose config -q`. |
+| **Audit Remediation & Hardening (2026-12-29)** | SSRF hardening for AI/Ollama URLs + allowlist, internal-only Ollama Compose network & digest pins, immutable PR webhook contexts + fork PR support + dedupe keys, public webhook URL from `REPOZEN_PUBLIC_WEB_URL`, dual IP+account rate limiting & Redis recovery, streaming archive/webhook ingestion limits, hybrid AI RAG (PG FTS OR-query `||`) + commit-pinned citations + output sanitization/adversarial eval, reachability analysis, first-class PR workflow, security policies & remediation verification, Yarn/pnpm lockfile parsers, hash-locked Semgrep, alert rules, release workflow, expanded frontend & backend tests | **Completed (pushed)** | `93f263e` — both `main` (`52577988917`) and `codex/supply-chain-gates` (`52577982372`) passed all 4 CI jobs. |
+| **Follow-up Hardening & Isolation Fixes** | Isolated `/opt/semgrep-venv` in worker image + `pip check` + CI worker smoke test; mandatory `REPOZEN_OLLAMA_ALLOWED_HOSTS` in production; separated PR snapshots (`context`, `pr_number`, Alembic `e1c8f4a2b7d9`, independent retention, UI badge); PR scan/index failure isolation from default branch state; webhook `IntegrityError` & malformed PR number handling; `propose_fix` output sanitization; UTC `due_date`, multi-suppression revoke & repo-scoped MTTF fixes; quantitative AI retrieval benchmark (`recall@3=1.0`, `MRR>=0.9`) | **Completed** | Verified locally with Ruff, mypy, 154 backend tests (76.39% coverage), and regression coverage. |
+| **UI Redesign & Frontend Polish** | Layered translucent surface system, dark/light palettes, `SecurityVisuals.tsx`, floating rounded `AppShell` rail & topbar, `CommandPalette`, refined `repozen-mark.svg`, redesigned pages, remediation verification status/polling fix (`pending`/`not_detected`), mutation error handling, workspace/finding state resets, accessible dependency graph nodes, and neutral humanized copy | **Completed** | See [UI_REDESIGN.md](UI_REDESIGN.md). `typecheck`, `typecheck:e2e`, `lint` (0 warnings), `15/15` Vitest tests, and `build` pass. |
 
-## Verification Summary (2026-12-29)
+## Verification Summary (2026-12-30)
 - `ruff check backend`: passed (0 errors)
 - `mypy backend/repozen`: passed (0 errors across 64 source files)
-- `pytest backend/tests --cov=repozen --cov-fail-under=70`: **145 passed**, **76.07% coverage** (re-run verified after final edit)
-- `apps/web`: `npm run typecheck` (0 errors), `npm run lint` (0 errors), `npm test` (**11 passed**), `npm run build` (clean split-vendor bundle)
-- `docker compose config -q`: exit 0 (base images pinned by digest; `ollama` unexposed on `ollama_internal` network; `api` and `worker` attached to `ollama_internal`)
+- `pytest backend/tests --cov=repozen --cov-fail-under=70`: **154 passed** (**76.39% coverage**, 1 upstream Starlette/httpx deprecation warning)
+- `apps/web`: `npm run typecheck` (0 errors), `npm run typecheck:e2e` (0 errors), `npm run lint` (0 errors, 0 warnings), `npm test` (**15 passed**), `npm run build` (clean split-vendor bundle)
+- `docker compose config -q`: exit 0 (base images pinned by digest; `ollama` unexposed on `ollama_internal`; `REPOZEN_DATA_DIR=/tmp/repozen-data` on read-only `migrate`; `REPOZEN_OLLAMA_ALLOWED_HOSTS` wired)
+- Remote CI (`93f263e`): [`52577988917`](https://github.com/RiteshVanaparthi/Repozen/actions/runs/52577988917) (`main`) and [`52577982372`](https://github.com/RiteshVanaparthi/Repozen/actions/runs/52577982372) (`codex/supply-chain-gates`) both passed all 4 jobs (`frontend`, `backend`, `security-and-containers`, `e2e`). Fresh CI runs trigger on push.
 - `docs/operations/alerts.yml`: added Prometheus/monitoring alert definitions matching `/metrics` fields
 - `.github/workflows/release.yml` & `docs/releases/v0.1.0.md`: versioned release workflow with source archive, image builds, CycloneDX SBOMs, and release notes
 
@@ -42,18 +45,16 @@
 - **Production Readiness Follow-up:** GitHub archive redirects are now validated before the redirected request, bounded to five hops, restricted to HTTPS GitHub hosts, and stripped of credentials; production GitHub API URLs require HTTPS. Production startup now rejects short/reused encryption keys, weak PostgreSQL URL passwords, HTTP/private web origins, and CORS lists that omit the public URL. Compose publishes API/web ports on loopback, hides `/metrics` from the public web proxy, and runs migrations once through the migration service. Backup scripts use restrictive file permissions and Compose container credentials. Request/trace IDs are bounded and security headers remain on rejected requests. CI actions are pinned to immutable SHAs, scanner-shaped test values are built at runtime, and CI now builds the worker image as well.
 
 ## Pending Tasks
-- Keep the deterministic Playwright journey green as ongoing backend, frontend, and workflow changes land; local Docker/Python runtime is unavailable on this workstation.
+- Keep the deterministic Playwright journey green in CI as ongoing backend, frontend, and workflow changes land.
 - Extend object-level RBAC coverage and continue adversarial export review. CSV formula injection, HTML escaping, and SARIF path/line serialization now have regression coverage.
-- Wire in-app notification email preferences and add a durable retrying mail outbox; SMTP currently sends reset/invitation links only.
-- CI backup/restore drill passed in 5 seconds; document deployment-specific RPO/RTO and verify worker process retries and cancellation/drain.
-- Evaluate durable dead-letter retention, remaining webhook failure paths, and durable email notification delivery.
+- Document deployment-specific RPO/RTO targets and verify worker drain behavior under load. (Encrypted durable email outbox and retrying notification preferences are now implemented via Alembic `c9a6b2d1e4f0`.)
+- Evaluate durable dead-letter retention and remaining webhook failure paths.
 - Continue scanner provenance/degraded-mode and dependency-ecosystem coverage review, then prioritize the highest-risk parser/indexer limits.
 
 ## Known Issues & Limitations
 - External scanner binaries (`gitleaks`, `semgrep`) are optional in bare-metal local dev; when absent outside `worker.Dockerfile`, Repozen transparently falls back to built-in rulesets and records a `degraded` warning.
-- Lockfile support covers `package-lock.json` (v1/v2/v3), Poetry `poetry.lock`, `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`; `yarn.lock` and `pnpm-lock.yaml` still emit explicit coverage warnings.
-- Email delivery (SMTP/provider) is not configured out of the box; non-production environments return invitation/reset URLs cleanly for testing.
-- The current Windows workstation has no active Docker daemon or WSL distro, so live container startup could not be checked locally; GitHub CI successfully built all three production images.
+- Lockfile support covers `package-lock.json` (v1/v2/v3), Yarn Classic/Berry, pnpm v6/v9, Poetry `poetry.lock`, `package.json`, `requirements.txt`, `pyproject.toml`, `Pipfile`, `Pipfile.lock`, `setup.cfg`, `pom.xml`, `build.gradle(.kts)`, `go.mod`, and `Cargo.toml`. Ambiguous or unsupported lockfile entries are surfaced as explicit coverage warnings rather than guessed.
+- Email delivery (SMTP/provider) is not configured out of the box; non-production environments can expose invitation/reset links for testing.
 - `Starlette TestClient` emits a deprecation warning with the installed `httpx` package; all current backend tests pass.
 
 ## Test Results

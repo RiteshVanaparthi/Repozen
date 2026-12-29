@@ -1,12 +1,14 @@
 # Repozen — Product Specification
 
-> **Working tagline:** Understand your code. Find risk. Fix with confidence.  
-> **Category:** AI-assisted repository intelligence and application security platform  
+> **Working tagline:** Understand code. Find risk. Fix with confidence.
+>
+> **Category:** AI-assisted repository intelligence and application security platform
+>
 > **Note:** "Repozen" is a working project name; trademark and domain clearance should be performed prior to commercial release.
 
 ## 1. Product Purpose & Principles
 
-Repozen helps engineers onboard to unfamiliar repositories, discover dependency, secret, and static-analysis risks, prioritise remediation with explainable scoring, and review grounded AI explanations.
+Repozen helps engineers onboard to unfamiliar repositories, discover dependency, secret, and static-analysis risks, prioritize remediation with explainable scoring, and review grounded AI explanations.
 
 ### Core Principles
 1. **Evidence before explanation:** Every finding and AI answer ties back to scanner output, file/line evidence, dependency records, or OSV advisories.
@@ -30,7 +32,7 @@ Every tenant-owned entity is scoped to a `Workspace`:
 - **Repository Onboarding:** ZIP archive upload, GitHub repository connection (via workspace PAT / GitHub App token), and development-only local path ingestion.
 - **Codebase Intelligence:** Safe extraction, `.gitignore`/`.repozenignore` filtering, Tree-sitter AST symbol & import extraction (with regex fallback), chunked text search, file tree, syntax-highlighted code viewer, and deterministic architecture summaries.
 - **Security Intelligence:**
-  - *Dependencies:* Manifest/lockfile parsing (npm, PyPI, Maven/Gradle, Go, Cargo), OSV vulnerability lookups with bounded TTL cache, separate outdated version checks, dependency path attribution.
+  - *Dependencies:* Manifest/lockfile parsing (npm `package-lock.json` v1/v2/v3, Yarn Classic/Berry, pnpm v6/v9, PyPI/Poetry, Maven/Gradle, Go, Cargo), OSV vulnerability lookups with bounded TTL cache, separate outdated version checks, dependency path attribution.
   - *Secrets:* Gitleaks adapter with masked-value fallback detector; never verifies or leaks raw credentials.
   - *Static Analysis:* Semgrep adapter with pinned local ruleset (`semgrep.yml`) and portable regex fallback.
 - **Findings Workflow:** Unified inbox, stable SHA-256 fingerprints, cross-scan occurrence tracking, automatic fix/reopen lifecycle, bulk triage, comments, time-bounded suppressions, explainable priority scoring, scan comparison, and CSV/JSON/SARIF 2.1.0/HTML/PDF exports with provenance.

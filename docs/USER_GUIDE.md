@@ -1,7 +1,7 @@
 # Repozen — User Guide
 
 ## 1. Getting Started
-1. Visit `/register` to create your account and initial personal workspace.
+1. Visit `/register` to create an account and initial personal workspace.
 2. Open **Repositories -> Add repository** to upload a `.zip` archive or connect a GitHub repository (`owner/name`).
 3. Wait for asynchronous indexing to reach `ready`. Inspect any skipped files or warnings in the **Overview** tab.
 
