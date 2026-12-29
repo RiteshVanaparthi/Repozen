@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,12 +7,19 @@ import {
   Code2,
   FileCode2,
   Folder,
+  FolderOpen,
+  GitBranch,
   GitCommit,
+  GitCompare,
+  History,
+  Info,
+  LayoutGrid,
   Package,
   Play,
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
@@ -24,55 +31,124 @@ import type {
   FindingSummary,
   Repository,
   Scan,
+  ScanPolicyResult,
   TreeNode,
 } from "../types/api";
 import {
+  Badge,
   Button,
   Card,
+  CardHeader,
   CategoryBadge,
+  ConfirmDialog,
+  CopyButton,
   EmptyState,
   ErrorBanner,
+  GlassPanel,
   LoadingBlock,
-  Modal,
+  PageHeader,
+  Pagination,
   PartialCoverageBanner,
   PriorityBadge,
+  ReachabilityBadge,
+  SearchInput,
+  Select,
   SeverityBadge,
+  SkeletonTable,
   StatusBadge,
+  Tabs,
 } from "../components/ui";
-import { formatBytes, formatDate } from "../lib/utils";
+import {
+  RepositoryEmblem,
+  ScanPipelineBar,
+  TechMetaPill,
+} from "../components/SecurityVisuals";
+import { CodeBlock } from "../components/CodeBlock";
+import { DependencyGraph } from "../components/DependencyGraph";
+import { useToast } from "../components/toast-context";
+import {
+  cn,
+  formatBytes,
+  formatDate,
+  formatRelativeTime,
+  languageColor,
+  shortSha,
+} from "../lib/utils";
 
 type TabKey = "overview" | "explorer" | "dependencies" | "findings" | "scans";
+
+function filterTree(nodes: TreeNode[], term: string): TreeNode[] {
+  const q = term.trim().toLowerCase();
+  if (!q) return nodes;
+  const out: TreeNode[] = [];
+  for (const node of nodes) {
+    if (node.type === "file") {
+      if (node.path.toLowerCase().includes(q) || node.name.toLowerCase().includes(q)) {
+        out.push(node);
+      }
+    } else {
+      const children = filterTree(node.children || [], q);
+      if (children.length > 0 || node.name.toLowerCase().includes(q)) {
+        out.push({ ...node, children });
+      }
+    }
+  }
+  return out;
+}
+
+function extractLicenses(metadata: DependencyItem["metadata"]): string[] {
+  const raw = metadata.license || metadata.licenses;
+  if (!raw) return [];
+  if (typeof raw === "string") return [raw];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => (typeof item === "string" ? item : item?.type || item?.name || ""))
+      .filter(Boolean);
+  }
+  return [raw.type || raw.name || ""].filter(Boolean);
+}
 
 function FileTreeNode({
   node,
   selectedPath,
   onSelect,
+  depth = 0,
 }: {
   node: TreeNode;
   selectedPath: string;
   onSelect: (path: string) => void;
+  depth?: number;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(depth < 2);
   if (node.type === "directory") {
     return (
       <div>
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          className="flex w-full items-center gap-1 rounded px-1.5 py-1 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
         >
-          {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
-          <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+          {open ? (
+            <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-faint)]" />
+          ) : (
+            <ChevronRight className="h-3 w-3 shrink-0 text-[var(--text-faint)]" />
+          )}
+          {open ? (
+            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+          ) : (
+            <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--warning-text)]" />
+          )}
           <span className="truncate font-medium">{node.name}</span>
         </button>
         {open && node.children && (
-          <div className="ml-3 border-l border-slate-200 pl-1.5 dark:border-slate-800">
+          <div className="ml-2.5 border-l border-[var(--border-subtle)] pl-1.5">
             {node.children.map((child) => (
               <FileTreeNode
                 key={child.path}
                 node={child}
                 selectedPath={selectedPath}
                 onSelect={onSelect}
+                depth={depth + 1}
               />
             ))}
           </div>
@@ -80,19 +156,178 @@ function FileTreeNode({
       </div>
     );
   }
+  const active = selectedPath === node.path;
   return (
     <button
       type="button"
       onClick={() => onSelect(node.path)}
-      className={`flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs ${
-        selectedPath === node.path
-          ? "bg-indigo-600/15 font-semibold text-indigo-600 dark:text-indigo-300"
-          : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-      }`}
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+        active
+          ? "bg-[var(--accent-subtle)] font-medium text-[var(--accent-text)]"
+          : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+      )}
     >
-      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+      <FileCode2
+        className={cn(
+          "h-3.5 w-3.5 shrink-0",
+          active ? "text-[var(--accent-text)]" : "text-[var(--text-faint)]",
+        )}
+      />
       <span className="truncate">{node.name}</span>
     </button>
+  );
+}
+
+function ScanDetailCard({
+  scan,
+  canWrite,
+  onCancel,
+}: {
+  scan: Scan;
+  canWrite: boolean;
+  onCancel: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const detailQuery = useQuery<Scan>({
+    queryKey: ["scan", scan.id],
+    queryFn: () => apiFetch(`/scans/${scan.id}`),
+    enabled: expanded,
+  });
+
+  const policy = (detailQuery.data?.stats?.security_policy ||
+    scan.stats?.security_policy) as ScanPolicyResult | undefined;
+  const runs = detailQuery.data?.scanner_runs || scan.scanner_runs || [];
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={scan.status} />
+            <span className="inline-flex items-center gap-1 font-mono text-[var(--cyan-text)]">
+              <GitCommit className="h-3 w-3" aria-hidden="true" />
+              {shortSha(scan.commit_sha, 10)}
+            </span>
+            <Badge tone="neutral">{scan.trigger.replace(/_/g, " ")}</Badge>
+            {policy && (
+              <Badge tone={policy.status === "pass" ? "success" : "danger"}>
+                {policy.status === "pass" ? (
+                  <ShieldCheck className="h-3 w-3" />
+                ) : (
+                  <ShieldAlert className="h-3 w-3" />
+                )}
+                Policy: {policy.status}
+              </Badge>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+            Scanners: <span className="text-[var(--text-secondary)]">{scan.scanners.join(", ")}</span>
+            {" · "}
+            {formatDate(scan.created_at)}
+          </p>
+          {scan.error && (
+            <p className="mt-1 text-[11px] text-[var(--danger-text)]">{scan.error}</p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {(scan.status === "queued" || scan.status === "running") && canWrite && (
+            <Button size="xs" variant="secondary" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+          >
+            {expanded ? "Hide details" : "Inspect"}
+            {expanded ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="space-y-3 border-t border-[var(--border-subtle)] bg-[var(--bg-inset)] px-4 py-3 text-xs">
+          {detailQuery.isLoading ? (
+            <p className="text-[var(--text-muted)]" role="status">
+              Loading scanner run provenance...
+            </p>
+          ) : (
+            <>
+              {runs.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                    Scanner Runs
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {runs.map((run) => (
+                      <div
+                        key={run.id}
+                        className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[var(--text-primary)]">
+                            {run.scanner}
+                          </span>
+                          <StatusBadge status={run.status} />
+                        </div>
+                        <p className="mt-1 font-mono text-[10px] text-[var(--text-muted)]">
+                          version: {run.version || "built-in"} · exit: {run.exit_code ?? "—"}
+                        </p>
+                        {run.warnings.length > 0 && (
+                          <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[10px] text-[var(--warning-text)]">
+                            {run.warnings.slice(0, 3).map((w, idx) => (
+                              <li key={idx}>{w}</li>
+                            ))}
+                          </ul>
+                        )}
+                        {run.error && (
+                          <p className="mt-1 text-[10px] text-[var(--danger-text)]">{run.error}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {policy && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                    Security Policy Evaluation
+                  </div>
+                  {policy.violations.length === 0 ? (
+                    <p className="text-[var(--success-text)]">
+                      All configured workspace policy checks passed.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {policy.violations.slice(0, 10).map((v, idx) => (
+                        <li
+                          key={idx}
+                          className="rounded border border-[var(--danger-border)] bg-[var(--danger-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--danger-text)]"
+                        >
+                          <strong className="uppercase">{v.type.replace(/_/g, " ")}</strong>
+                          {v.severity ? ` · severity ${v.severity} >= ${v.threshold}` : ""}
+                          {v.package ? ` · ${v.package}` : ""}
+                          {v.license ? ` (${v.license})` : ""}
+                          {v.scanner ? ` · ${v.scanner}: ${v.status}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -102,19 +337,33 @@ export function RepositoryDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { canWrite, canManage } = useAuth();
-  const activeTab = (searchParams.get("tab") as TabKey) || "overview";
+  const toast = useToast();
+
+  const rawTab = searchParams.get("tab") as TabKey | null;
+  const activeTab: TabKey =
+    rawTab && ["overview", "explorer", "dependencies", "findings", "scans"].includes(rawTab)
+      ? rawTab
+      : "overview";
 
   const [selectedFile, setSelectedFile] = useState(searchParams.get("path") || "");
+  const [treeFilter, setTreeFilter] = useState("");
+  const [explorerPanel, setExplorerPanel] = useState<"tree" | "search" | "symbols">("tree");
   const [codeQuery, setCodeQuery] = useState("");
   const [symbolQuery, setSymbolQuery] = useState("");
   const [depQuery, setDepQuery] = useState("");
   const [depEco, setDepEco] = useState("");
-  const [depDirect, setDepDirect] = useState<string>("");
+  const [depDirect, setDepDirect] = useState("");
+  const [depPage, setDepPage] = useState(1);
+  const [findingSev, setFindingSev] = useState("");
+  const [findingPage, setFindingPage] = useState(1);
   const [baseScanId, setBaseScanId] = useState("");
   const [headScanId, setHeadScanId] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [confirmName, setConfirmName] = useState("");
   const [actionError, setActionError] = useState("");
+  const [showTreeMobile, setShowTreeMobile] = useState(true);
+
+  const highlightLineParam = searchParams.get("line");
+  const highlightLine = highlightLineParam ? Number(highlightLineParam) : null;
 
   const setTab = (tab: TabKey) => {
     setSearchParams({ tab });
@@ -170,9 +419,9 @@ export function RepositoryDetailPage() {
     ecosystems: string[];
     malformed: boolean;
   }>({
-    queryKey: ["repository", repoId, "deps", depQuery, depEco, depDirect],
+    queryKey: ["repository", repoId, "deps", depQuery, depEco, depDirect, depPage],
     queryFn: () => {
-      const p = new URLSearchParams();
+      const p = new URLSearchParams({ page: String(depPage), page_size: "50" });
       if (depQuery) p.set("q", depQuery);
       if (depEco) p.set("ecosystem", depEco);
       if (depDirect) p.set("direct", depDirect);
@@ -191,8 +440,12 @@ export function RepositoryDetailPage() {
   });
 
   const findingsQuery = useQuery<{ items: FindingSummary[]; total: number }>({
-    queryKey: ["repository", repoId, "findings"],
-    queryFn: () => apiFetch(`/repositories/${repoId}/findings?page_size=100`),
+    queryKey: ["repository", repoId, "findings", findingSev, findingPage],
+    queryFn: () => {
+      const p = new URLSearchParams({ page: String(findingPage), page_size: "50" });
+      if (findingSev) p.set("severity", findingSev);
+      return apiFetch(`/repositories/${repoId}/findings?${p.toString()}`);
+    },
     enabled: Boolean(repoId) && activeTab === "findings",
   });
 
@@ -228,6 +481,7 @@ export function RepositoryDetailPage() {
     onSuccess: () => {
       setActionError("");
       queryClient.invalidateQueries({ queryKey: ["repository", repoId] });
+      toast.info("Re-indexing queued");
     },
     onError: (err: unknown) => setActionError(err instanceof Error ? err.message : "Reindex failed"),
   });
@@ -243,27 +497,41 @@ export function RepositoryDetailPage() {
       setTab("scans");
       queryClient.invalidateQueries({ queryKey: ["repository", repoId] });
       queryClient.invalidateQueries({ queryKey: ["repository", repoId, "scans"] });
+      toast.success("Security scan queued");
     },
     onError: (err: unknown) => setActionError(err instanceof Error ? err.message : "Scan failed"),
   });
 
   const cancelScanMutation = useMutation({
     mutationFn: (scanId: string) => apiFetch(`/scans/${scanId}/cancel`, { method: "POST" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["repository", repoId, "scans"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["repository", repoId, "scans"] });
+      toast.info("Scan cancellation requested");
+    },
+    onError: (err: unknown) =>
+      toast.error("Could not cancel scan", err instanceof Error ? err.message : undefined),
   });
 
   const deleteMutation = useMutation({
     mutationFn: () =>
-      apiFetch(`/repositories/${repoId}?confirm=${encodeURIComponent(confirmName)}`, {
+      apiFetch(`/repositories/${repoId}?confirm=${encodeURIComponent(repoQuery.data?.name || "")}`, {
         method: "DELETE",
       }),
-    onSuccess: () => navigate("/repositories"),
+    onSuccess: () => {
+      toast.success("Repository deleted");
+      navigate("/repositories");
+    },
     onError: (err: unknown) => setActionError(err instanceof Error ? err.message : "Delete failed"),
   });
 
+  const filteredTree = useMemo(
+    () => filterTree(treeQuery.data?.tree || [], treeFilter),
+    [treeQuery.data?.tree, treeFilter],
+  );
+
   if (repoQuery.isLoading) return <LoadingBlock label="Loading repository..." />;
   if (repoQuery.error) {
-    return <ErrorBanner error={repoQuery.error} onRetry={() => repoQuery.refetch()} />;
+    return <ErrorBanner error={repoQuery.error} onRetry={() => void repoQuery.refetch()} />;
   }
 
   const repo = repoQuery.data!;
@@ -271,357 +539,573 @@ export function RepositoryDetailPage() {
   const arch = snap?.stats?.architecture;
   const warnings = snap?.stats?.warnings || [];
 
+  const handleOpenFile = (path: string) => {
+    setSelectedFile(path);
+    setShowTreeMobile(false);
+  };
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight">{repo.full_name}</h1>
-            <StatusBadge status={repo.status} />
+      {/* Liquid Glass Repository Identity Hero */}
+      <GlassPanel variant="primary" rim>
+        <div className="relative z-10 p-5 sm:p-6">
+          <div className="flex items-start gap-3.5">
+            <RepositoryEmblem
+              provider={repo.provider}
+              name={repo.full_name}
+              size="lg"
+              className="mt-5 hidden sm:flex"
+            />
+            <div className="min-w-0 flex-1">
+              <PageHeader
+                breadcrumbs={[
+                  { label: "Repositories", to: "/repositories" },
+                  { label: repo.full_name },
+                ]}
+                title={repo.full_name}
+                badge={
+                  <>
+                    <StatusBadge status={repo.status} />
+                    {snap && (
+                      <Badge tone={snap.context === "pull_request" ? "cyan" : "neutral"}>
+                        {snap.context === "pull_request" && snap.pr_number
+                          ? `PR #${snap.pr_number} snapshot`
+                          : `Default branch (${snap.ref || repo.default_branch})`}
+                      </Badge>
+                    )}
+                  </>
+                }
+                description={
+                  <span className="mt-1 inline-flex flex-wrap items-center gap-2 text-xs">
+                    <TechMetaPill>{repo.provider.toUpperCase()}</TechMetaPill>
+                    <TechMetaPill icon={<GitBranch className="h-3 w-3" aria-hidden="true" />}>
+                      {repo.default_branch}
+                    </TechMetaPill>
+                    {repo.last_indexed_commit && (
+                      <span className="inline-flex items-center gap-1">
+                        <TechMetaPill
+                          tone="cyan"
+                          icon={<GitCommit className="h-3 w-3" aria-hidden="true" />}
+                        >
+                          {shortSha(repo.last_indexed_commit, 10)}
+                        </TechMetaPill>
+                        <CopyButton
+                          text={repo.last_indexed_commit}
+                          label="Copy SHA"
+                          size="icon"
+                          className="h-6 w-6"
+                        />
+                      </span>
+                    )}
+                    {repo.last_scanned_at && (
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        Last scan {formatRelativeTime(repo.last_scanned_at)}
+                      </span>
+                    )}
+                  </span>
+                }
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canWrite && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={reindexMutation.isPending}
+                          onClick={() => reindexMutation.mutate(true)}
+                        >
+                          {!reindexMutation.isPending && (
+                            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Re-index</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          loading={scanMutation.isPending}
+                          disabled={repo.status !== "ready"}
+                          onClick={() => scanMutation.mutate()}
+                        >
+                          {!scanMutation.isPending && (
+                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Run scan</span>
+                        </Button>
+                      </>
+                    )}
+                    {canManage && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label="Delete repository"
+                        onClick={() => setDeleteOpen(true)}
+                        className="text-[var(--danger-text)] hover:border-[var(--danger-border)] hover:bg-[var(--danger-subtle)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                }
+              />
+            </div>
           </div>
-          <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span className="uppercase">{repo.provider}</span>
-            <span>&middot;</span>
-            <span>Branch: {repo.default_branch}</span>
-            {repo.last_indexed_commit && (
-              <>
-                <span>&middot;</span>
-                <span className="inline-flex items-center gap-1 font-mono">
-                  <GitCommit className="h-3 w-3" /> {repo.last_indexed_commit.slice(0, 10)}
-                </span>
-              </>
-            )}
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canWrite && (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={reindexMutation.isPending}
-                onClick={() => reindexMutation.mutate(true)}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Re-index</span>
-              </Button>
-              <Button
-                size="sm"
-                disabled={scanMutation.isPending || repo.status !== "ready"}
-                onClick={() => scanMutation.mutate()}
-              >
-                <Play className="h-3.5 w-3.5" />
-                <span>Run scan</span>
-              </Button>
-            </>
-          )}
-          {canManage && (
-            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
+          {repo.active_job && (
+            <div className="mt-4 rounded-[12px] border border-[var(--cyan-border)] bg-[var(--cyan-subtle)] px-4 py-3 text-xs">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="font-medium capitalize text-[var(--cyan-text)]">
+                  {repo.active_job.type.replace(/_/g, " ")}: {repo.active_job.message}
+                </span>
+              </div>
+              <ScanPipelineBar
+                status={repo.active_job.status}
+                progress={repo.active_job.progress}
+              />
+            </div>
           )}
         </div>
-      </div>
+      </GlassPanel>
 
       {actionError && <ErrorBanner error={new Error(actionError)} />}
 
-      {repo.active_job && (
-        <Card className="border-indigo-500/30 bg-indigo-500/5 p-3 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-medium text-indigo-600 dark:text-indigo-300">
-              {repo.active_job.type.replace(/_/g, " ")}: {repo.active_job.message}
-            </span>
-            <span className="font-mono">{repo.active_job.progress}%</span>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded bg-slate-200 dark:bg-slate-800">
-            <div
-              className="h-full bg-indigo-600 transition-all"
-              style={{ width: `${repo.active_job.progress}%` }}
-            />
-          </div>
-        </Card>
-      )}
-
       <PartialCoverageBanner warnings={warnings} />
 
-      <div className="flex flex-wrap gap-1 border-b border-slate-200 dark:border-slate-800">
-        {(
-          [
-            ["overview", "Overview"],
-            ["explorer", "Code Explorer"],
-            ["dependencies", "Dependencies"],
-            ["findings", `Findings (${repo.open_findings ?? 0})`],
-            ["scans", "Scans & Compare"],
-          ] as [TabKey, string][]
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setTab(key)}
-            className={`border-b-2 px-3 py-2 text-xs font-semibold transition-colors ${
-              activeTab === key
-                ? "border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-300"
-                : "border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs<TabKey>
+        ariaLabel="Repository sections"
+        active={activeTab}
+        onChange={setTab}
+        items={[
+          { key: "overview", label: "Overview", icon: <LayoutGrid className="h-3.5 w-3.5" /> },
+          { key: "explorer", label: "Code Explorer", icon: <Code2 className="h-3.5 w-3.5" /> },
+          { key: "dependencies", label: "Dependencies", icon: <Package className="h-3.5 w-3.5" /> },
+          {
+            key: "findings",
+            label: "Findings",
+            count: repo.open_findings ?? 0,
+            icon: <ShieldAlert className="h-3.5 w-3.5" />,
+          },
+          { key: "scans", label: "Scans & Compare", icon: <History className="h-3.5 w-3.5" /> },
+        ]}
+      />
 
+      {/* OVERVIEW */}
       {activeTab === "overview" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card className="p-4 space-y-3">
-            <h2 className="text-sm font-semibold">Indexed Architecture Summary</h2>
-            {!snap ? (
-              <p className="text-xs text-slate-500">Repository has not completed indexing yet.</p>
-            ) : (
-              <>
-                <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                  <div>
-                    <div className="text-slate-500">Files</div>
-                    <div className="text-base font-bold">{snap.stats?.file_count ?? 0}</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Symbols</div>
-                    <div className="text-base font-bold">{snap.stats?.symbols ?? 0}</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Dependencies</div>
-                    <div className="text-base font-bold">{snap.stats?.dependencies ?? 0}</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Size</div>
-                    <div className="text-base font-bold">
-                      {formatBytes(snap.stats?.indexed_bytes ?? 0)}
-                    </div>
-                  </div>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card variant="glass" className="overflow-hidden lg:col-span-7">
+              <CardHeader
+                title="Indexed Architecture Summary"
+                description={
+                  snap ? `Snapshot ${shortSha(snap.commit_sha, 10)}` : "Awaiting initial index"
+                }
+                actions={
+                  snap && (
+                    <Badge tone="neutral">
+                      {snap.context === "pull_request" && snap.pr_number
+                        ? `PR #${snap.pr_number} snapshot`
+                        : `Default branch (${snap.ref || repo.default_branch})`}
+                    </Badge>
+                  )
+                }
+              />
+              {!snap ? (
+                <div className="p-6 text-xs text-[var(--text-muted)]">
+                  Repository has not completed indexing yet.
                 </div>
-                {arch?.frameworks && arch.frameworks.length > 0 && (
-                  <div>
-                    <div className="mb-1 text-xs font-medium text-slate-500">Detected Frameworks</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {arch.frameworks.map((fw) => (
-                        <span
-                          key={fw}
-                          className="rounded bg-indigo-500/10 px-2 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-300"
-                        >
-                          {fw}
-                        </span>
-                      ))}
-                    </div>
+              ) : (
+                <div className="space-y-5 p-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {[
+                      ["Files", snap.stats?.file_count ?? 0],
+                      ["Symbols", snap.stats?.symbols ?? 0],
+                      ["Dependencies", snap.stats?.dependencies ?? 0],
+                      ["Indexed Size", formatBytes(snap.stats?.indexed_bytes ?? 0)],
+                    ].map(([label, value]) => (
+                      <div
+                        key={String(label)}
+                        className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5"
+                      >
+                        <div className="text-[11px] text-[var(--text-muted)]">{label}</div>
+                        <div className="tabular-nums mt-1 text-lg font-semibold text-[var(--text-primary)]">
+                          {value}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                )}
-                {arch?.entry_points && arch.entry_points.length > 0 && (
-                  <div>
-                    <div className="mb-1 text-xs font-medium text-slate-500">Entry Points</div>
-                    <ul className="space-y-1 font-mono text-xs">
-                      {arch.entry_points.slice(0, 8).map((ep) => (
-                        <li key={ep}>
+
+                  {arch?.frameworks && arch.frameworks.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                        Detected Frameworks
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {arch.frameworks.map((fw) => (
+                          <Badge key={fw} tone="accent">
+                            {fw}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {arch?.entry_points && arch.entry_points.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                        Entry Points
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {arch.entry_points.slice(0, 8).map((ep) => (
                           <button
+                            key={ep}
                             type="button"
                             onClick={() => {
                               setSelectedFile(ep);
                               setTab("explorer");
                             }}
-                            className="text-indigo-600 hover:underline dark:text-indigo-400"
+                            className="flex cursor-pointer items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 text-left font-mono text-[11px] text-[var(--accent-text)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-subtle)]"
                           >
-                            {ep}
+                            <FileCode2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{ep}</span>
                           </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </>
-            )}
-          </Card>
-
-          <Card className="p-4 space-y-3">
-            <h2 className="text-sm font-semibold">Language Distribution &amp; Coverage</h2>
-            {!arch?.languages?.length ? (
-              <p className="text-xs text-slate-500">No language breakdown available.</p>
-            ) : (
-              <div className="space-y-2 text-xs">
-                {arch.languages.map((lang) => (
-                  <div key={lang.language}>
-                    <div className="flex justify-between">
-                      <span className="font-medium">{lang.language}</span>
-                      <span className="text-slate-500">
-                        {lang.files} files ({lang.percent}%)
-                      </span>
+                        ))}
+                      </div>
                     </div>
-                    <div className="mt-1 h-1.5 w-full rounded bg-slate-200 dark:bg-slate-800">
-                      <div
-                        className="h-full rounded bg-indigo-600"
-                        style={{ width: `${Math.max(2, lang.percent)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            {snap?.stats?.skipped && (
-              <div className="border-t border-slate-200 pt-2 text-[11px] text-slate-500 dark:border-slate-800">
-                Skipped: ignored={snap.stats.skipped.ignored ?? 0}, binary=
-                {snap.stats.skipped.binary ?? 0}, large={snap.stats.skipped.too_large ?? 0}
-              </div>
-            )}
-          </Card>
-        </div>
-      )}
-
-      {activeTab === "explorer" && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <Card className="p-3">
-              <div className="flex items-center gap-2">
-                <Search className="h-4 w-4 text-slate-400" />
-                <input
-                  value={codeQuery}
-                  onChange={(e) => setCodeQuery(e.target.value)}
-                  placeholder="Search indexed code text (min 2 chars)..."
-                  aria-label="Search code text"
-                  className="w-full bg-transparent text-xs focus:outline-none"
-                />
-              </div>
-              {searchQuery.data && codeQuery.trim().length >= 2 && (
-                <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto border-t border-slate-200 pt-2 text-xs dark:border-slate-800">
-                  {searchQuery.data.items.length === 0 ? (
-                    <p className="text-slate-500">No matches found.</p>
-                  ) : (
-                    searchQuery.data.items.map((item, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setSelectedFile(item.path)}
-                        className="block w-full rounded p-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <div className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-                          {item.path}:{item.start_line}
-                        </div>
-                        <pre className="mt-0.5 truncate text-[11px] text-slate-500">
-                          {item.snippet}
-                        </pre>
-                      </button>
-                    ))
                   )}
                 </div>
               )}
             </Card>
 
-            <Card className="p-3">
-              <div className="flex items-center gap-2">
-                <Code2 className="h-4 w-4 text-slate-400" />
-                <input
-                  value={symbolQuery}
-                  onChange={(e) => setSymbolQuery(e.target.value)}
-                  placeholder="Filter symbols by name..."
-                  aria-label="Search symbols"
-                  className="w-full bg-transparent text-xs focus:outline-none"
-                />
-              </div>
-              <div className="mt-2 max-h-40 space-y-1 overflow-y-auto border-t border-slate-200 pt-2 text-xs dark:border-slate-800">
-                {(symbolsQuery.data?.items || []).slice(0, 12).map((s, idx) => (
-                  <button
-                    key={s.id || idx}
-                    type="button"
-                    onClick={() => s.path && setSelectedFile(s.path)}
-                    className="flex w-full items-center justify-between rounded px-1.5 py-1 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-                  >
-                    <span className="truncate font-mono">
-                      <span className="text-slate-400">{s.kind}</span> {s.qualified_name}
-                    </span>
-                    <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-500">
-                      {s.path}:{s.start_line}
-                    </span>
-                  </button>
-                ))}
+            <Card variant="subtle" className="overflow-hidden lg:col-span-5">
+              <CardHeader
+                title="Language Distribution & Coverage"
+                description="Share of indexed source bytes by detected language"
+              />
+              <div className="space-y-4 p-4">
+                {!arch?.languages?.length ? (
+                  <p className="text-xs text-[var(--text-muted)]">
+                    No language breakdown available.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 text-xs">
+                    {arch.languages.map((lang) => (
+                      <div key={lang.language} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
+                            <span
+                              className="h-2.5 w-2.5 rounded-xs"
+                              style={{ backgroundColor: languageColor(lang.language) }}
+                              aria-hidden="true"
+                            />
+                            {lang.language}
+                          </span>
+                          <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                            {lang.files} {lang.files === 1 ? "file" : "files"} · {lang.percent}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.max(2, lang.percent)}%`,
+                              backgroundColor: languageColor(lang.language),
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {snap?.stats?.skipped && (
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)]">
+                    <span>Ignored: {snap.stats.skipped.ignored ?? 0}</span>
+                    <span>Binary: {snap.stats.skipped.binary ?? 0}</span>
+                    <span>Too large: {snap.stats.skipped.too_large ?? 0}</span>
+                  </div>
+                )}
               </div>
             </Card>
           </div>
+        </div>
+      )}
+
+      {/* CODE EXPLORER */}
+      {activeTab === "explorer" && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between lg:hidden">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setShowTreeMobile((v) => !v)}
+            >
+              <Folder className="h-3.5 w-3.5" />
+              <span>{showTreeMobile ? "Hide files" : "Browse files"}</span>
+            </Button>
+            {selectedFile && (
+              <span className="truncate pl-3 font-mono text-[11px] text-[var(--text-muted)]">
+                {selectedFile}
+              </span>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <Card className="max-h-[600px] overflow-y-auto p-3 lg:col-span-4">
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                File Tree ({treeQuery.data?.file_count ?? 0})
-              </h3>
-              {treeQuery.isLoading ? (
-                <LoadingBlock label="Loading tree..." />
-              ) : (
-                (treeQuery.data?.tree || []).map((node) => (
-                  <FileTreeNode
-                    key={node.path}
-                    node={node}
-                    selectedPath={selectedFile}
-                    onSelect={setSelectedFile}
-                  />
-                ))
+            {/* Left IDE panel: Tree / Text Search / Symbols */}
+            <Card
+              variant="subtle"
+              className={cn(
+                "flex max-h-[680px] flex-col overflow-hidden lg:col-span-4 xl:col-span-3",
+                !showTreeMobile && "hidden lg:flex",
+              )}
+            >
+              <div className="border-b border-[var(--border-subtle)] p-2">
+                <div className="grid grid-cols-3 gap-0.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-inset)] p-0.5 text-[11px]">
+                  {(
+                    [
+                      ["tree", "Files", Folder],
+                      ["search", "Search", Search],
+                      ["symbols", "Symbols", Code2],
+                    ] as const
+                  ).map(([id, label, Icon]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setExplorerPanel(id)}
+                      className={cn(
+                        "flex cursor-pointer items-center justify-center gap-1 rounded py-1 font-medium transition-colors",
+                        explorerPanel === id
+                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                      )}
+                    >
+                      <Icon className="h-3 w-3" aria-hidden="true" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {explorerPanel === "tree" && (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="border-b border-[var(--border-subtle)] p-2">
+                    <SearchInput
+                      value={treeFilter}
+                      onChange={setTreeFilter}
+                      placeholder={`Filter ${treeQuery.data?.file_count ?? 0} files...`}
+                      ariaLabel="Filter file tree"
+                    />
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-2">
+                    {treeQuery.isLoading ? (
+                      <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+                        Loading file tree...
+                      </p>
+                    ) : filteredTree.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+                        No matching files.
+                      </p>
+                    ) : (
+                      filteredTree.map((node) => (
+                        <FileTreeNode
+                          key={node.path}
+                          node={node}
+                          selectedPath={selectedFile}
+                          onSelect={handleOpenFile}
+                        />
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {explorerPanel === "search" && (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="border-b border-[var(--border-subtle)] p-2">
+                    <SearchInput
+                      value={codeQuery}
+                      onChange={setCodeQuery}
+                      placeholder="Search code text (min 2 chars)..."
+                      ariaLabel="Search code text"
+                    />
+                  </div>
+                  <div className="flex-1 space-y-1.5 overflow-y-auto p-2 text-xs">
+                    {codeQuery.trim().length < 2 ? (
+                      <p className="py-6 text-center text-[var(--text-muted)]">
+                        Type at least 2 characters to run full-text code search.
+                      </p>
+                    ) : searchQuery.isLoading ? (
+                      <p className="py-6 text-center text-[var(--text-muted)]">Searching...</p>
+                    ) : (searchQuery.data?.items || []).length === 0 ? (
+                      <p className="py-6 text-center text-[var(--text-muted)]">No matches found.</p>
+                    ) : (
+                      searchQuery.data!.items.map((item, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleOpenFile(item.path)}
+                          className="block w-full cursor-pointer rounded-md border border-transparent p-2 text-left transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-subtle)]"
+                        >
+                          <div className="truncate font-mono text-[11px] font-semibold text-[var(--accent-text)]">
+                            {item.path}:{item.start_line}
+                          </div>
+                          <pre className="mt-1 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                            {item.snippet}
+                          </pre>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {explorerPanel === "symbols" && (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="border-b border-[var(--border-subtle)] p-2">
+                    <SearchInput
+                      value={symbolQuery}
+                      onChange={setSymbolQuery}
+                      placeholder="Filter symbols by name..."
+                      ariaLabel="Search symbols"
+                    />
+                  </div>
+                  <div className="flex-1 space-y-1 overflow-y-auto p-2 text-xs">
+                    {(symbolsQuery.data?.items || []).slice(0, 40).map((s, idx) => (
+                      <button
+                        key={s.id || idx}
+                        type="button"
+                        onClick={() => s.path && handleOpenFile(s.path)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-mono text-[11px] text-[var(--text-primary)]">
+                            <span className="mr-1 text-[var(--cyan-text)]">{s.kind}</span>
+                            {s.qualified_name}
+                          </div>
+                          <div className="truncate font-mono text-[10px] text-[var(--text-faint)]">
+                            {s.path}:{s.start_line}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
             </Card>
 
-            <Card className="max-h-[600px] overflow-auto p-4 lg:col-span-8">
+            {/* Right IDE viewer */}
+            <div className="min-w-0 space-y-3 lg:col-span-8 xl:col-span-9">
               {!selectedFile ? (
                 <EmptyState
-                  title="Select a file"
-                  description="Choose a file from the directory tree, search results, or symbol outline to inspect its source."
+                  icon={<Code2 className="h-5 w-5" />}
+                  title="Select a file to inspect"
+                  description="Choose a file from the directory tree, run full-text code search, or jump to an extracted AST symbol."
                 />
               ) : fileQuery.isLoading ? (
                 <LoadingBlock label={`Loading ${selectedFile}...`} />
               ) : fileQuery.error ? (
                 <ErrorBanner error={fileQuery.error} />
               ) : fileQuery.data ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
-                    <span className="font-mono text-xs font-semibold">{fileQuery.data.path}</span>
-                    <span className="text-xs text-slate-500">
-                      {fileQuery.data.language} &middot; {fileQuery.data.line_count} lines
-                    </span>
-                  </div>
-                  {fileQuery.data.imports.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 text-[11px]">
-                      <span className="text-slate-500">Imports:</span>
-                      {fileQuery.data.imports.slice(0, 12).map((imp, idx) => (
-                        <span
-                          key={idx}
-                          className="rounded border border-slate-200 px-1.5 py-0.5 font-mono dark:border-slate-800"
-                        >
-                          {imp.module}
-                        </span>
-                      ))}
+                <>
+                  <CodeBlock
+                    code={fileQuery.data.content}
+                    language={fileQuery.data.language}
+                    filename={fileQuery.data.path}
+                    commitSha={repo.last_indexed_commit}
+                    highlightLine={highlightLine}
+                    maxHeight="580px"
+                  />
+
+                  {(fileQuery.data.imports.length > 0 || fileQuery.data.symbols.length > 0) && (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {fileQuery.data.imports.length > 0 && (
+                        <Card className="p-3">
+                          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                            Imports ({fileQuery.data.imports.length})
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {fileQuery.data.imports.slice(0, 18).map((imp, idx) => (
+                              <span
+                                key={idx}
+                                className="rounded border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
+                              >
+                                {imp.module}
+                              </span>
+                            ))}
+                          </div>
+                        </Card>
+                      )}
+                      {fileQuery.data.symbols.length > 0 && (
+                        <Card className="p-3">
+                          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                            Symbols ({fileQuery.data.symbols.length})
+                          </div>
+                          <div className="max-h-36 space-y-1 overflow-y-auto text-[11px]">
+                            {fileQuery.data.symbols.slice(0, 20).map((sym, idx) => (
+                              <div
+                                key={sym.id || idx}
+                                className="flex items-center justify-between gap-2 font-mono"
+                              >
+                                <span className="truncate text-[var(--text-secondary)]">
+                                  <span className="mr-1.5 text-[var(--cyan-text)]">{sym.kind}</span>
+                                  {sym.qualified_name}
+                                </span>
+                                <span className="tabular-nums shrink-0 text-[var(--text-faint)]">
+                                  L{sym.start_line}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </Card>
+                      )}
                     </div>
                   )}
-                  <pre className="overflow-x-auto rounded bg-slate-950 p-3 text-xs text-slate-100">
-                    {fileQuery.data.content.split("\n").map((line, idx) => (
-                      <div key={idx} className="table-row">
-                        <span className="table-cell select-none pr-4 text-right text-slate-500">
-                          {idx + 1}
-                        </span>
-                        <span className="table-cell whitespace-pre">{line}</span>
-                      </div>
-                    ))}
-                  </pre>
-                </div>
+                </>
               ) : null}
-            </Card>
+            </div>
           </div>
         </div>
       )}
 
+      {/* DEPENDENCIES & GRAPH */}
       {activeTab === "dependencies" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
+          {depsQuery.data?.stats && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[
+                ["Total Packages", depsQuery.data.stats.total],
+                ["Direct", depsQuery.data.stats.direct],
+                ["Transitive", depsQuery.data.stats.transitive],
+                ["Graph Edges", graphQuery.data?.edges.length ?? 0],
+              ].map(([label, val]) => (
+                <Card key={String(label)} variant="subtle" className="px-4 py-3.5">
+                  <div className="text-[11px] font-medium text-[var(--text-muted)]">{label}</div>
+                  <div className="tabular-nums mt-1 text-2xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
+                    {val}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+
+          <Card variant="subtle" className="flex flex-wrap items-center gap-2 p-3">
+            <SearchInput
               value={depQuery}
-              onChange={(e) => setDepQuery(e.target.value)}
+              onChange={(val) => {
+                setDepQuery(val);
+                setDepPage(1);
+              }}
               placeholder="Search packages..."
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              ariaLabel="Search dependencies"
+              className="min-w-[200px] flex-1"
             />
-            <select
+            <Select
+              aria-label="Filter ecosystem"
               value={depEco}
-              onChange={(e) => setDepEco(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              onChange={(e) => {
+                setDepEco(e.target.value);
+                setDepPage(1);
+              }}
+              fullWidth={false}
+              compact
+              className="min-w-[142px]"
             >
               <option value="">All ecosystems</option>
               {(depsQuery.data?.ecosystems || []).map((eco) => (
@@ -629,313 +1113,359 @@ export function RepositoryDetailPage() {
                   {eco}
                 </option>
               ))}
-            </select>
-            <select
+            </Select>
+            <Select
+              aria-label="Filter relationship"
               value={depDirect}
-              onChange={(e) => setDepDirect(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              onChange={(e) => {
+                setDepDirect(e.target.value);
+                setDepPage(1);
+              }}
+              fullWidth={false}
+              compact
+              className="min-w-[158px]"
             >
               <option value="">Direct &amp; transitive</option>
               <option value="true">Direct only</option>
               <option value="false">Transitive only</option>
-            </select>
-            {depsQuery.data?.stats && (
-              <span className="ml-auto text-xs text-slate-500">
-                Total: {depsQuery.data.stats.total} (Direct: {depsQuery.data.stats.direct},
-                Transitive: {depsQuery.data.stats.transitive}) &middot; Graph edges:{" "}
-                {graphQuery.data?.edges.length ?? 0}
-              </span>
-            )}
+            </Select>
+          </Card>
+
+          <div className="flex items-start gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-inset)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--cyan-text)]" aria-hidden="true" />
+            <span>
+              Reachability badges distinguish cautiously between matching entry-point imports
+              (<em>probable</em>), source imports (<em>appears used</em>), and no match (<em>unknown</em>).
+              Static import evidence never proves execution of a vulnerable function.
+            </span>
           </div>
 
-          <Card className="overflow-x-auto">
+          <Card className="overflow-hidden">
             {depsQuery.isLoading ? (
               <LoadingBlock label="Loading dependencies..." />
             ) : (depsQuery.data?.items || []).length === 0 ? (
               <EmptyState
-                icon={<Package className="h-7 w-7" />}
+                compact
+                icon={<Package className="h-5 w-5" />}
                 title="No dependencies found"
-                description="No supported package manifests matched your filters."
+                description="No supported package manifests matched the current filters."
               />
             ) : (
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/80">
-                  <tr>
-                    <th className="px-3 py-2.5">Package</th>
-                    <th className="px-3 py-2.5">Version</th>
-                    <th className="px-3 py-2.5">Ecosystem</th>
-                    <th className="px-3 py-2.5">Relationship</th>
-                    <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5">Manifest / Chain</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {depsQuery.data!.items.map((dep) => (
-                    <tr key={dep.id}>
-                      <td className="px-3 py-2 font-mono font-medium">{dep.name}</td>
-                      <td className="px-3 py-2 font-mono">
-                        {dep.version || dep.requirement || "—"}
-                      </td>
-                      <td className="px-3 py-2">{dep.ecosystem}</td>
-                      <td className="px-3 py-2">{dep.direct ? "Direct" : "Transitive"}</td>
-                      <td className="px-3 py-2 space-x-1">
-                        {dep.vulnerable ? (
-                          <Link
-                            to={`/findings/${dep.finding_ids[0]}`}
-                            className="inline-block rounded bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-500 hover:underline"
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-left text-xs">
+                    <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                      <tr>
+                        <th className="px-4 py-2.5">Package</th>
+                        <th className="px-4 py-2.5">Version</th>
+                        <th className="px-4 py-2.5">Ecosystem</th>
+                        <th className="px-4 py-2.5">Scope</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5">Reachability</th>
+                        <th className="px-4 py-2.5">Manifest / Chain</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                      {depsQuery.data!.items.map((dep) => {
+                        const licenses = extractLicenses(dep.metadata);
+                        return (
+                          <tr
+                            key={dep.id}
+                            className="transition-colors hover:bg-[var(--bg-subtle)]/40"
                           >
-                            Vulnerable ({dep.finding_ids.length})
-                          </Link>
-                        ) : (
-                          <span className="text-emerald-500">No known vuln</span>
-                        )}
-                        {dep.metadata?.outdated === true && (
-                          <span className="inline-block rounded bg-amber-500/15 px-2 py-0.5 text-amber-600 dark:text-amber-300">
-                            Outdated (latest {dep.metadata.latest_version})
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
-                        <div>{dep.manifest_path}</div>
-                        {dep.metadata?.chain && dep.metadata.chain.length > 1 && (
-                          <div className="truncate max-w-xs">
-                            {dep.metadata.chain.join(" -> ")}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                            <td className="px-4 py-2.5">
+                              <div className="font-mono font-medium text-[var(--text-primary)]">
+                                {dep.name}
+                              </div>
+                              {licenses.length > 0 && (
+                                <div className="mt-0.5 text-[10px] text-[var(--text-faint)]">
+                                  {licenses.join(", ")}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-[var(--text-secondary)]">
+                              {dep.version || dep.requirement || "—"}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <Badge tone="neutral">{dep.ecosystem}</Badge>
+                            </td>
+                            <td className="px-4 py-2.5 text-[var(--text-muted)]">
+                              {dep.direct ? "Direct" : "Transitive"}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {dep.vulnerable ? (
+                                  <Link
+                                    to={`/findings/${dep.finding_ids[0]}`}
+                                    className="inline-flex items-center rounded-md border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--sev-critical-text)] hover:underline"
+                                  >
+                                    Vulnerable ({dep.finding_ids.length})
+                                  </Link>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-[var(--success-text)]">
+                                    No known vuln
+                                  </span>
+                                )}
+                                {dep.metadata?.outdated === true && (
+                                  <Badge tone="warning">
+                                    Outdated{dep.metadata.latest_version ? ` → ${dep.metadata.latest_version}` : ""}
+                                  </Badge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <ReachabilityBadge status={dep.metadata?.reachability?.status} />
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-muted)]">
+                              <div className="truncate max-w-[240px]">{dep.manifest_path}</div>
+                              {dep.metadata?.chain && dep.metadata.chain.length > 1 && (
+                                <div className="mt-0.5 truncate max-w-[240px] text-[10px] text-[var(--text-faint)]">
+                                  {dep.metadata.chain.join(" → ")}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <Pagination
+                  page={depPage}
+                  pageSize={50}
+                  total={depsQuery.data!.total}
+                  onPageChange={setDepPage}
+                />
+              </>
             )}
           </Card>
 
-          {graphQuery.data && graphQuery.data.edges.length > 0 && (
-            <Card className="p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold">Dependency Introduction Graph</h3>
-                  <p className="text-xs text-slate-500">
-                    Parent-to-child resolution edges persisted from lockfiles (
-                    {graphQuery.data.nodes.length} packages, {graphQuery.data.edges.length} edges)
-                  </p>
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {(() => {
-                  const nodeById = new Map(
-                    graphQuery.data.nodes.map((node) => [node.id, node]),
-                  );
-                  return graphQuery.data.edges.slice(0, 24).map((edge) => {
-                    const src = nodeById.get(edge.source);
-                    const tgt = nodeById.get(edge.target);
-                    if (!src || !tgt) return null;
-                    return (
-                      <div
-                        key={edge.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono dark:border-slate-800"
-                      >
-                        <span className="truncate text-slate-700 dark:text-slate-300">
-                          {src.name}
-                          {src.version ? `@${src.version}` : ""}
-                        </span>
-                        <span className="text-slate-400 shrink-0">-&gt;</span>
-                        <span
-                          className={`truncate font-semibold ${
-                            tgt.vulnerable
-                              ? "text-rose-500"
-                              : "text-slate-900 dark:text-slate-100"
-                          }`}
-                        >
-                          {tgt.name}
-                          {tgt.version ? `@${tgt.version}` : ""}
-                        </span>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
-            </Card>
+          {graphQuery.data && (
+            <DependencyGraph nodes={graphQuery.data.nodes} edges={graphQuery.data.edges} />
           )}
         </div>
       )}
 
+      {/* REPOSITORY FINDINGS */}
       {activeTab === "findings" && (
-        <Card className="overflow-x-auto">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Select
+              aria-label="Filter repository findings by severity"
+              value={findingSev}
+              onChange={(e) => {
+                setFindingSev(e.target.value);
+                setFindingPage(1);
+              }}
+              fullWidth={false}
+              compact
+              className="min-w-[140px]"
+            >
+              <option value="">All severities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+              <option value="info">Info</option>
+            </Select>
+            <span className="tabular-nums text-xs text-[var(--text-muted)]">
+              {findingsQuery.data?.total ?? 0} findings in repository
+            </span>
+          </div>
+
           {findingsQuery.isLoading ? (
-            <LoadingBlock label="Loading repository findings..." />
+            <SkeletonTable rows={5} />
           ) : (findingsQuery.data?.items || []).length === 0 ? (
             <EmptyState
-              icon={<ShieldAlert className="h-7 w-7" />}
+              compact
+              icon={<ShieldAlert className="h-5 w-5" />}
               title="No findings recorded"
               description="Run a scan to check dependencies, secrets, and static analysis rules."
             />
           ) : (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/80">
-                <tr>
-                  <th className="px-3 py-2.5">Severity</th>
-                  <th className="px-3 py-2.5">Priority</th>
-                  <th className="px-3 py-2.5">Finding</th>
-                  <th className="px-3 py-2.5">Category</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="px-3 py-2.5">Location</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {findingsQuery.data!.items.map((f) => (
-                  <tr key={f.id} className="hover:bg-slate-50 dark:hover:bg-slate-900/40">
-                    <td className="px-3 py-2">
-                      <SeverityBadge severity={f.severity} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <PriorityBadge score={f.priority_score} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <Link
-                        to={`/findings/${f.id}`}
-                        className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            <Card className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-left text-xs">
+                  <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                    <tr>
+                      <th className="px-4 py-2.5">Severity</th>
+                      <th className="px-4 py-2.5">Priority</th>
+                      <th className="px-4 py-2.5">Finding</th>
+                      <th className="px-4 py-2.5">Category</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Location</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {findingsQuery.data!.items.map((f) => (
+                      <tr
+                        key={f.id}
+                        className="transition-colors hover:bg-[var(--bg-subtle)]/40"
                       >
-                        {f.title}
-                      </Link>
-                    </td>
-                    <td className="px-3 py-2">
-                      <CategoryBadge category={f.category} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <StatusBadge status={f.status} />
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
-                      {f.path || "—"}
-                      {f.start_line ? `:${f.start_line}` : ""}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
-      )}
-
-      {activeTab === "scans" && (
-        <div className="space-y-4">
-          <Card className="p-4">
-            <h2 className="mb-3 text-sm font-semibold">Scan History</h2>
-            {scansQuery.isLoading ? (
-              <LoadingBlock label="Loading scans..." />
-            ) : (scansQuery.data?.items || []).length === 0 ? (
-              <p className="text-xs text-slate-500">No scans executed yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {scansQuery.data!.items.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 p-3 text-xs dark:border-slate-800"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={s.status} />
-                        <span className="font-mono">{s.commit_sha.slice(0, 10) || "—"}</span>
-                        <span className="text-slate-500">({s.trigger})</span>
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Scanners: {s.scanners.join(", ")} &middot; Created {formatDate(s.created_at)}
-                      </p>
-                      {s.error && <p className="mt-1 text-rose-500">{s.error}</p>}
-                    </div>
-                    {(s.status === "queued" || s.status === "running") && canWrite && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => cancelScanMutation.mutate(s.id)}
-                      >
-                        Cancel
-                      </Button>
-                    )}
-                  </div>
-                ))}
+                        <td className="px-4 py-2.5">
+                          <SeverityBadge severity={f.severity} />
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <PriorityBadge score={f.priority_score} />
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Link
+                            to={`/findings/${f.id}`}
+                            className="font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)] hover:underline"
+                          >
+                            {f.title}
+                          </Link>
+                          <div className="mt-0.5 font-mono text-[10px] text-[var(--text-faint)]">
+                            {f.scanner} · {f.rule_id}
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <CategoryBadge category={f.category} />
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <StatusBadge status={f.status} />
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-muted)]">
+                          {f.path || "—"}
+                          {f.start_line ? `:${f.start_line}` : ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            )}
-          </Card>
-
-          {(scansQuery.data?.items || []).length >= 2 && (
-            <Card className="p-4 space-y-3">
-              <h2 className="text-sm font-semibold">Compare Two Scans</h2>
-              <div className="flex flex-wrap gap-2 text-xs">
-                <select
-                  value={baseScanId}
-                  onChange={(e) => setBaseScanId(e.target.value)}
-                  aria-label="Base scan"
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <option value="">Select base scan...</option>
-                  {scansQuery.data!.items.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.commit_sha.slice(0, 8)} ({formatDate(s.created_at)})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={headScanId}
-                  onChange={(e) => setHeadScanId(e.target.value)}
-                  aria-label="Head scan"
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <option value="">Select head scan...</option>
-                  {scansQuery.data!.items.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.commit_sha.slice(0, 8)} ({formatDate(s.created_at)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {compareQuery.data && (
-                <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                  <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2.5">
-                    New: <strong>{compareQuery.data.summary.new}</strong>
-                  </div>
-                  <div className="rounded border border-orange-500/30 bg-orange-500/10 p-2.5">
-                    Reopened: <strong>{compareQuery.data.summary.reopened}</strong>
-                  </div>
-                  <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-2.5">
-                    Resolved: <strong>{compareQuery.data.summary.resolved}</strong>
-                  </div>
-                  <div className="rounded border border-slate-500/30 bg-slate-500/10 p-2.5">
-                    Unchanged: <strong>{compareQuery.data.summary.unchanged}</strong>
-                  </div>
-                </div>
-              )}
+              <Pagination
+                page={findingPage}
+                pageSize={50}
+                total={findingsQuery.data!.total}
+                onPageChange={setFindingPage}
+              />
             </Card>
           )}
         </div>
       )}
 
-      <Modal open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete Repository">
-        <div className="space-y-3 text-xs">
-          <p>
-            This permanently deletes <strong>{repo.full_name}</strong>, all indexed snapshots,
-            scans, and findings. Type <code>{repo.name}</code> to confirm.
-          </p>
-          <input
-            value={confirmName}
-            onChange={(e) => setConfirmName(e.target.value)}
-            placeholder={repo.name}
-            className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setDeleteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              disabled={confirmName !== repo.name || deleteMutation.isPending}
-              onClick={() => deleteMutation.mutate()}
-            >
-              Delete permanently
-            </Button>
+      {/* SCANS & COMPARE */}
+      {activeTab === "scans" && (
+        <div className="space-y-4">
+          <div className="space-y-2.5">
+            <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">Scan History</h2>
+            {scansQuery.isLoading ? (
+              <LoadingBlock label="Loading scans..." />
+            ) : (scansQuery.data?.items || []).length === 0 ? (
+              <EmptyState
+                compact
+                icon={<History className="h-5 w-5" />}
+                title="No scans executed yet"
+                description="Trigger a security scan to analyze dependencies, detect secrets, and run static analysis rules."
+                action={
+                  canWrite && repo.status === "ready" ? (
+                    <Button size="sm" onClick={() => scanMutation.mutate()}>
+                      <Play className="h-3.5 w-3.5" />
+                      Run first scan
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              scansQuery.data!.items.map((s) => (
+                <ScanDetailCard
+                  key={s.id}
+                  scan={s}
+                  canWrite={canWrite}
+                  onCancel={() => cancelScanMutation.mutate(s.id)}
+                />
+              ))
+            )}
           </div>
+
+          {(scansQuery.data?.items || []).length >= 2 && (
+            <Card className="overflow-hidden">
+              <CardHeader
+                title="Compare Two Scans"
+                description="Identify newly introduced, reopened, and resolved findings between snapshots"
+                icon={<GitCompare className="h-4 w-4" />}
+              />
+              <div className="space-y-4 p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Select
+                    value={baseScanId}
+                    onChange={(e) => setBaseScanId(e.target.value)}
+                    aria-label="Base scan"
+                    className="h-9 text-xs"
+                  >
+                    <option value="">Select base scan...</option>
+                    {scansQuery.data!.items.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {shortSha(s.commit_sha, 8)} · {formatDate(s.created_at)}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={headScanId}
+                    onChange={(e) => setHeadScanId(e.target.value)}
+                    aria-label="Head scan"
+                    className="h-9 text-xs"
+                  >
+                    <option value="">Select head scan...</option>
+                    {scansQuery.data!.items.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {shortSha(s.commit_sha, 8)} · {formatDate(s.created_at)}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                {compareQuery.data && (
+                  <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                    <div className="rounded-md border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] p-3">
+                      <div className="text-[11px] text-[var(--sev-critical-text)]">New</div>
+                      <div className="tabular-nums mt-0.5 text-lg font-semibold text-[var(--sev-critical-text)]">
+                        {compareQuery.data.summary.new}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-[var(--sev-high-border)] bg-[var(--sev-high-bg)] p-3">
+                      <div className="text-[11px] text-[var(--sev-high-text)]">Reopened</div>
+                      <div className="tabular-nums mt-0.5 text-lg font-semibold text-[var(--sev-high-text)]">
+                        {compareQuery.data.summary.reopened}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-[var(--success-border)] bg-[var(--success-subtle)] p-3">
+                      <div className="text-[11px] text-[var(--success-text)]">Resolved</div>
+                      <div className="tabular-nums mt-0.5 text-lg font-semibold text-[var(--success-text)]">
+                        {compareQuery.data.summary.resolved}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-inset)] p-3">
+                      <div className="text-[11px] text-[var(--text-muted)]">Unchanged</div>
+                      <div className="tabular-nums mt-0.5 text-lg font-semibold text-[var(--text-primary)]">
+                        {compareQuery.data.summary.unchanged}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
         </div>
-      </Modal>
+      )}
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={() => deleteMutation.mutate()}
+        title="Delete Repository"
+        confirmLabel="Delete permanently"
+        confirmVariant="danger"
+        confirmText={repo.name}
+        isPending={deleteMutation.isPending}
+        description={
+          <>
+            This permanently deletes <strong>{repo.full_name}</strong>, all indexed snapshots,
+            scans, and findings. This action cannot be undone.
+          </>
+        }
+      />
     </div>
   );
 }

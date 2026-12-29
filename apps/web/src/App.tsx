@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "./lib/auth";
 import { useAuth } from "./lib/useAuth";
 import { AppShell } from "./components/AppShell";
+import { ToastProvider } from "./components/Toast";
 import { LoadingBlock } from "./components/ui";
 import {
   AcceptInvitePage,
@@ -76,9 +77,11 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
+        <ToastProvider>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </ToastProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

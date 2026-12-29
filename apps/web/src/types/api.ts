@@ -34,6 +34,30 @@ export interface WorkspaceBrief {
   settings?: WorkspaceSettings;
 }
 
+export interface SecurityPolicy {
+  severity_threshold?: Severity | null;
+  blocked_licenses?: string[];
+  unknown_license_is_violation?: boolean;
+  required_scanners?: Array<"dependency" | "secret" | "sast">;
+}
+
+export interface ScanPolicyResult {
+  status: "pass" | "fail";
+  violations: Array<{
+    type: string;
+    finding_id?: string;
+    severity?: string;
+    threshold?: string;
+    package?: string;
+    license?: string;
+    blocked_ids?: string[];
+    scanner?: string;
+    status?: string;
+    manifest_path?: string;
+  }>;
+  coverage: Record<string, string>;
+}
+
 export interface WorkspaceSettings {
   scanners?: {
     dependency?: boolean;
@@ -43,6 +67,7 @@ export interface WorkspaceSettings {
   notify_severity?: Severity;
   retention_days?: number;
   allow_external_ai?: boolean;
+  security_policy?: SecurityPolicy;
 }
 
 export interface MeResponse {
@@ -108,6 +133,8 @@ export interface Snapshot {
   id: string;
   commit_sha: string;
   ref: string;
+  context?: string;
+  pr_number?: number | null;
   status: string;
   stats: {
     file_count?: number;
@@ -197,6 +224,14 @@ export interface CodeImportItem {
   line: number;
 }
 
+export interface ReachabilityInfo {
+  status: "probable_reachable" | "appears_used" | "unknown";
+  confidence: "high" | "medium" | "low";
+  evidence: Array<{ path: string; line: number; module: string }>;
+  vulnerable_code_path?: string;
+  rationale: string;
+}
+
 export interface DependencyItem {
   id: string;
   ecosystem: string;
@@ -212,6 +247,9 @@ export interface DependencyItem {
     outdated?: boolean | null;
     latest_version?: string | null;
     resolved?: boolean;
+    license?: string | string[] | { type?: string; name?: string };
+    licenses?: string | string[] | Array<{ type?: string; name?: string }>;
+    reachability?: ReachabilityInfo;
   };
   vulnerable: boolean;
   finding_ids: string[];
@@ -302,12 +340,23 @@ export interface FindingDetail extends FindingSummary {
   suppressions: {
     id: string;
     reason: string;
+    owner_id?: string | null;
     scope: string;
     created_by_id: string | null;
     created_at: string;
     expires_at: string | null;
     revoked_at: string | null;
   }[];
+}
+
+export interface RemediationVerificationItem {
+  id: string;
+  scan_id: string;
+  status: "pending" | "not_detected" | "still_present" | "inconclusive" | string;
+  evidence: Record<string, unknown>;
+  note: string | null;
+  created_at: string;
+  completed_at: string | null;
 }
 
 export interface FindingStats {
@@ -342,7 +391,7 @@ export interface AICitation {
   language: string;
   start_line: number;
   end_line: number;
-  commit_sha: string;
+  commit_sha?: string | null;
   excerpt: string;
 }
 

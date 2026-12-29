@@ -24,6 +24,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.documentElement.classList.toggle("dark", theme === "dark");
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) {
+        meta.setAttribute("content", theme === "dark" ? "#080b12" : "#f0f3f9");
+      }
       localStorage.setItem("repozen_theme", theme);
     }
   }, [theme]);

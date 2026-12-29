@@ -10,6 +10,7 @@ import { AppShell } from "../components/AppShell";
 import { DashboardPage } from "../pages/DashboardPage";
 import { FindingsPage } from "../pages/FindingsPage";
 import { FindingDetailPage } from "../pages/FindingDetailPage";
+import { RepositoriesPage } from "../pages/RepositoriesPage";
 import { AIAssistantPage } from "../pages/AIAssistantPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import { ErrorBanner, PermissionDeniedBanner } from "../components/ui";
@@ -728,6 +729,264 @@ describe("Repozen Frontend Component Suite", () => {
     ).rejects.toMatchObject({
       status: 400,
       code: "invalid_ai_url",
+    });
+  });
+
+  it("persists collapsible sidebar state and navigates via Ctrl+K command palette", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev User", created_at: "2026-01-01Z" },
+              workspaces: [
+                { id: "w1", name: "Core", slug: "core", role: "owner" },
+                { id: "w2", name: "Platform", slug: "platform", role: "admin" },
+              ],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [], unread: 0 }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/dashboard" element={<div>Dashboard Body</div>} />
+          <Route path="/reports" element={<div>Reports Body</div>} />
+        </Route>
+      </Routes>,
+      ["/dashboard"],
+    );
+
+    const collapseBtn = await screen.findByRole("button", { name: "Collapse sidebar" });
+    await userEvent.click(collapseBtn);
+    expect(localStorage.getItem("repozen_sidebar_collapsed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
+
+    // Open command palette with Ctrl+K and navigate to Reports
+    await userEvent.keyboard("{Control>}k{/Control}");
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Filter commands"), "Reports");
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByText("Reports Body")).toBeInTheDocument();
+  });
+
+  it("switches workspaces via the workspace selector dropdown", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [
+                { id: "w1", name: "Core", slug: "core", role: "owner" },
+                { id: "w2", name: "Security", slug: "security", role: "admin" },
+              ],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [], unread: 0 }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<AppShell />);
+    const switcher = await screen.findByRole("button", { name: "Select active workspace" });
+    await userEvent.click(switcher);
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Security/i }));
+    await waitFor(() => expect(localStorage.getItem("repozen_workspace_id")).toBe("w2"));
+  });
+
+  it("filters, sorts, and shows empty state on repositories page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "dev@example.com", name: "Dev", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/repositories")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "r1",
+                  name: "api",
+                  full_name: "acme/api",
+                  provider: "github",
+                  default_branch: "main",
+                  status: "ready",
+                  size_bytes: 2048,
+                  open_findings: 2,
+                  languages: { Python: { files: 12, bytes: 1800, percent: 100 } },
+                  updated_at: "2026-12-01T00:00:00Z",
+                },
+                {
+                  id: "r2",
+                  name: "web",
+                  full_name: "acme/web",
+                  provider: "upload",
+                  default_branch: "main",
+                  status: "error",
+                  size_bytes: 1024,
+                  open_findings: 0,
+                  languages: { TypeScript: { files: 8, bytes: 900, percent: 100 } },
+                  updated_at: "2026-12-02T00:00:00Z",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    renderWithRouter(<RepositoriesPage />);
+    expect(await screen.findByText("acme/api")).toBeInTheDocument();
+    expect(screen.getByText("acme/web")).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText("Filter by status"), "ready");
+    expect(screen.getByText("acme/api")).toBeInTheDocument();
+    expect(screen.queryByText("acme/web")).not.toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Filter repositories"), "nonexistent");
+    expect(await screen.findByText("No matching repositories")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByText("acme/web")).toBeInTheDocument();
+
+    // Verify modal opens and closes on Escape
+    await userEvent.click(screen.getByRole("button", { name: "Add repository" }));
+    expect(await screen.findByRole("dialog", { name: "Add Repository" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Add Repository" })).not.toBeInTheDocument();
+  });
+
+  it("saves security policy settings and sends owner_id on finding suppression", async () => {
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
+        if (url.endsWith("/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              user: { id: "u1", email: "owner@example.com", name: "Owner", created_at: "2026-01-01Z" },
+              workspaces: [{ id: "w1", name: "Core", slug: "core", role: "owner" }],
+              csrf_token: "c1",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/workspaces/w1")) {
+          return new Response(
+            JSON.stringify({ id: "w1", name: "Core", settings: { security_policy: {} } }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/workspaces/w1/settings")) {
+          return new Response(JSON.stringify({}), { status: 200 });
+        }
+        if (url.endsWith("/workspaces/w1/assignees")) {
+          return new Response(
+            JSON.stringify({
+              items: [{ id: "u1", email: "owner@example.com", name: "Owner", role: "owner" }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/findings/f1")) {
+          return new Response(
+            JSON.stringify({
+              id: "f1",
+              repository_id: "r1",
+              repository_name: "core/api",
+              category: "sast",
+              scanner: "semgrep",
+              rule_id: "py-eval",
+              title: "Unsafe eval call",
+              severity: "high",
+              source_severity: "high",
+              confidence: "high",
+              priority_score: 78,
+              priority_factors: [],
+              status: "open",
+              description: "Avoid eval",
+              remediation: "Use ast.literal_eval",
+              evidence: { path: "app.py", start_line: 12, snippet: "eval(x)" },
+              references: [],
+              comments: [],
+              history: [],
+              occurrences: [],
+              suppressions: [],
+              labels: [],
+              occurrence_count: 1,
+              fix_available: false,
+              created_at: "2026-01-01Z",
+              updated_at: "2026-01-01Z",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    );
+
+    const { unmount } = renderWithRouter(<SettingsPage />, ["/settings?tab=policy"]);
+    await userEvent.selectOptions(await screen.findByLabelText("Severity failure threshold"), "high");
+    await userEvent.type(screen.getByLabelText("Blocked SPDX license identifiers"), "GPL-3.0, AGPL-3.0");
+    await userEvent.click(screen.getByRole("button", { name: "Save security policy" }));
+
+    await waitFor(() => {
+      const policyCall = calls.find((c) => c.url.endsWith("/workspaces/w1/settings"));
+      expect(policyCall).toBeTruthy();
+      expect(JSON.parse(policyCall!.body || "{}")).toEqual({
+        security_policy: {
+          severity_threshold: "high",
+          blocked_licenses: ["GPL-3.0", "AGPL-3.0"],
+          unknown_license_is_violation: false,
+          required_scanners: [],
+        },
+      });
+    });
+    unmount();
+
+    renderWithRouter(
+      <Routes>
+        <Route path="/findings/:id" element={<FindingDetailPage />} />
+      </Routes>,
+      ["/findings/f1"],
+    );
+    await userEvent.type(
+      await screen.findByLabelText("Suppression justification"),
+      "Mitigated by upstream validation",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Suppress" }));
+    await waitFor(() => {
+      const suppCall = calls.find((c) => c.url.endsWith("/findings/f1/suppressions"));
+      expect(suppCall).toBeTruthy();
+      expect(JSON.parse(suppCall!.body || "{}")).toMatchObject({
+        owner_id: "u1",
+        reason: "Mitigated by upstream validation",
+      });
     });
   });
 });

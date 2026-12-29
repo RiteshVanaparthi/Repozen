@@ -1,26 +1,115 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, FileBarChart2, Info } from "lucide-react";
+import {
+  CheckCircle2,
+  Download,
+  FileCode,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  Globe,
+  Info,
+  ShieldCheck,
+} from "lucide-react";
 import { apiDownload, apiFetch } from "../lib/api";
 import { useAuth } from "../lib/useAuth";
 import type { Repository } from "../types/api";
-import { Button, Card, ErrorBanner } from "../components/ui";
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  ErrorBanner,
+  FormField,
+  GlassPanel,
+  PageHeader,
+  Select,
+} from "../components/ui";
+import { TechMetaPill } from "../components/SecurityVisuals";
+import { useToast } from "../components/toast-context";
+import { cn, formatDate, shortSha } from "../lib/utils";
+
+type ReportFormat = "sarif" | "json" | "csv" | "html" | "pdf";
+
+const FORMAT_OPTIONS: Array<{
+  id: ReportFormat;
+  label: string;
+  spec: string;
+  description: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    id: "sarif",
+    label: "SARIF",
+    spec: "2.1.0",
+    description: "GitHub Code Scanning & CI-compatible static analysis interchange.",
+    icon: <FileCode className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: "json",
+    label: "JSON",
+    spec: "Structured",
+    description: "Full machine-readable findings, priority breakdown, and provenance.",
+    icon: <FileJson className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: "csv",
+    label: "CSV",
+    spec: "Spreadsheet",
+    description: "Formula-safe tabular export for triage tracking and audit reviews.",
+    icon: <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: "html",
+    label: "HTML",
+    spec: "Standalone",
+    description: "Self-contained escaped security report ready to share internally.",
+    icon: <Globe className="h-4 w-4" aria-hidden="true" />,
+  },
+  {
+    id: "pdf",
+    label: "PDF",
+    spec: "Executive",
+    description: "Printable summary artifact for stakeholders and compliance records.",
+    icon: <FileText className="h-4 w-4" aria-hidden="true" />,
+  },
+];
+
+const PROVENANCE_ITEMS = [
+  "Latest scan timestamp & trigger context",
+  "Indexed commit SHA per repository",
+  "Enabled scanners & tool versions",
+  "Skipped files, partial coverage & degraded notices",
+  "Secret values masked in all export formats",
+];
 
 export function ReportsPage() {
   const { activeWorkspace } = useAuth();
   const wsId = activeWorkspace?.id || "";
+  const toast = useToast();
 
   const [repoId, setRepoId] = useState("");
-  const [format, setFormat] = useState<"json" | "csv" | "sarif" | "html" | "pdf">("sarif");
+  const [format, setFormat] = useState<ReportFormat>("sarif");
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
   const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    setRepoId("");
+    setStatusMsg("");
+    setError("");
+  }, [wsId]);
 
   const reposQuery = useQuery<{ items: Repository[] }>({
     queryKey: ["repositories", wsId],
     queryFn: () => apiFetch(`/workspaces/${wsId}/repositories`),
     enabled: Boolean(wsId),
   });
+
+  const repos = reposQuery.data?.items || [];
+  const selectedRepo = repos.find((r) => r.id === repoId) || null;
+  const selectedFormat = FORMAT_OPTIONS.find((item) => item.id === format)!;
 
   async function handleDownload() {
     if (!wsId) return;
@@ -40,8 +129,11 @@ export function ReportsPage() {
         }),
       });
       setStatusMsg(`Downloaded ${filename}`);
+      toast.success("Report exported", filename);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Export failed");
+      const msg = err instanceof Error ? err.message : "Export failed";
+      setError(msg);
+      toast.error("Export failed", msg);
     } finally {
       setDownloading(false);
     }
@@ -49,71 +141,186 @@ export function ReportsPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">Reports &amp; Exports</h1>
-        <p className="text-xs text-slate-600 dark:text-slate-400">
-          Export normalised findings with scan provenance, commit SHA, tool versions, and coverage limitations.
-        </p>
-      </div>
-
-      <Card className="max-w-xl p-5 space-y-4">
-        <div className="flex items-start gap-2 rounded border border-indigo-500/30 bg-indigo-500/5 p-3 text-xs text-slate-700 dark:text-slate-300">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
-          <span>
-            Every JSON, SARIF 2.1.0, HTML, and PDF report includes latest scan timestamp, commit
-            SHA, active scanners, tool versions, skipped items, and limitations. Secrets remain masked.
-          </span>
+      <GlassPanel variant="primary" rim>
+        <div className="relative z-10 p-5 sm:p-6">
+          <PageHeader
+            eyebrow="Reporting Studio"
+            title="Reports & Exports"
+            description="Generate normalized security exports with complete scan provenance, commit SHA, tool versions, and coverage limitations."
+            badge={
+              <Badge tone="cyan">
+                {selectedFormat.label} · {selectedFormat.spec}
+              </Badge>
+            }
+          />
         </div>
+      </GlassPanel>
 
-        {error && <ErrorBanner error={new Error(error)} />}
-        {statusMsg && (
-          <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-600 dark:text-emerald-300">
-            {statusMsg}
-          </div>
-        )}
+      {error && <ErrorBanner error={new Error(error)} />}
+      {statusMsg && (
+        <AlertBanner tone="success" title="Export ready">
+          {statusMsg}
+        </AlertBanner>
+      )}
 
-        <div>
-          <label className="mb-1 block text-xs font-medium">Scope</label>
-          <select
-            value={repoId}
-            onChange={(e) => setRepoId(e.target.value)}
-            className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-          >
-            <option value="">All repositories in workspace</option>
-            {(reposQuery.data?.items || []).map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.full_name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-xs font-medium">Format</label>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            {(["sarif", "json", "csv", "html", "pdf"] as const).map((fmt) => (
-              <button
-                key={fmt}
-                type="button"
-                onClick={() => setFormat(fmt)}
-                className={`flex items-center justify-center gap-1.5 rounded border px-3 py-2 text-xs font-semibold uppercase ${
-                  format === fmt
-                    ? "border-indigo-500 bg-indigo-600 text-white"
-                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                }`}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Main export studio */}
+        <div className="space-y-4 lg:col-span-8">
+          <GlassPanel variant="primary" className="space-y-5 p-5 sm:p-6">
+            <FormField
+              label="Scope"
+              htmlFor="report-scope-select"
+              hint="Export across the entire workspace or narrow the report to a single repository."
+            >
+              <Select
+                id="report-scope-select"
+                value={repoId}
+                onChange={(e) => setRepoId(e.target.value)}
               >
-                <FileBarChart2 className="h-3.5 w-3.5" />
-                <span>{fmt}</span>
-              </button>
-            ))}
-          </div>
+                <option value="">All repositories in workspace ({repos.length})</option>
+                {repos.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.full_name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+
+            <div className="space-y-2.5">
+              <div className="text-xs font-medium text-[var(--text-secondary)]">Export format</div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                {FORMAT_OPTIONS.map((opt) => {
+                  const active = format === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setFormat(opt.id)}
+                      aria-pressed={active}
+                      className={cn(
+                        "flex cursor-pointer flex-col items-start gap-2.5 rounded-[12px] p-4 text-left transition-all duration-150",
+                        opt.id === "sarif" && "sm:col-span-2 xl:col-span-2",
+                        active
+                          ? "rz-nav-active shadow-[var(--shadow-sm)]"
+                          : "rz-glass-interactive",
+                      )}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span
+                          className={cn(
+                            "flex h-8 w-8 items-center justify-center rounded-[9px] border",
+                            active
+                              ? "border-[var(--accent-bright)] bg-[var(--accent)] text-white shadow-[0_4px_12px_-4px_var(--accent-glow)]"
+                              : "border-[var(--border-default)] bg-[var(--bg-surface)]/80 text-[var(--text-muted)]",
+                          )}
+                        >
+                          {opt.icon}
+                        </span>
+                        <Badge tone={active ? "accent" : "neutral"}>{opt.spec}</Badge>
+                      </div>
+                      <div>
+                        <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                          {opt.label}
+                        </div>
+                        <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+                          {opt.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
+              <div className="text-xs text-[var(--text-muted)]">
+                Format:{" "}
+                <strong className="text-[var(--text-primary)]">{selectedFormat.label}</strong> ·
+                Scope:{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {selectedRepo ? selectedRepo.full_name : "Workspace"}
+                </strong>
+              </div>
+              <Button onClick={handleDownload} loading={downloading} disabled={!wsId}>
+                {!downloading && <Download className="h-4 w-4" aria-hidden="true" />}
+                <span>
+                  {downloading ? "Generating..." : `Download ${format.toUpperCase()} report`}
+                </span>
+              </Button>
+            </div>
+          </GlassPanel>
         </div>
 
-        <Button onClick={handleDownload} disabled={downloading || !wsId}>
-          <Download className="h-4 w-4" />
-          <span>{downloading ? "Generating..." : `Download ${format.toUpperCase()} report`}</span>
-        </Button>
-      </Card>
+        {/* Right Live Specification Preview & Provenance Rail */}
+        <div className="space-y-4 lg:col-span-4">
+          <Card variant="subtle" className="overflow-hidden">
+            <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-inset)]/60 px-4 py-3">
+              <div className="rz-eyebrow">Artifact Manifest Preview</div>
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                  repozen-report.{format}
+                </span>
+                <TechMetaPill tone="accent">{selectedFormat.spec}</TechMetaPill>
+              </div>
+            </div>
+            <div className="space-y-2.5 p-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">Scope</span>
+                <span className="truncate font-medium text-[var(--text-primary)]">
+                  {selectedRepo ? selectedRepo.full_name : `Workspace (${repos.length} repos)`}
+                </span>
+              </div>
+              {selectedRepo && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">Commit SHA</span>
+                    <TechMetaPill tone="cyan">
+                      {shortSha(selectedRepo.last_indexed_commit, 10)}
+                    </TechMetaPill>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">Last scanned</span>
+                    <span className="text-[var(--text-primary)]">
+                      {formatDate(selectedRepo.last_scanned_at)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--text-muted)]">Active findings</span>
+                    <span className="tabular-nums font-mono font-semibold text-[var(--text-primary)]">
+                      {selectedRepo.open_findings ?? 0}
+                    </span>
+                  </div>
+                </>
+              )}
+              {!selectedRepo && (
+                <div className="flex items-center gap-1.5 pt-1 text-[11px] text-[var(--text-muted)]">
+                  <Info className="h-3.5 w-3.5 shrink-0 text-[var(--cyan-text)]" aria-hidden="true" />
+                  <span>Includes every repository in {activeWorkspace?.name || "this workspace"}.</span>
+                </div>
+              )}
+            </div>
+          </Card>
+
+          <Card variant="subtle" className="overflow-hidden">
+            <CardHeader
+              title="Provenance Included"
+              description="Metadata embedded in every export"
+              icon={<ShieldCheck className="h-4 w-4 text-[var(--success-text)]" />}
+            />
+            <ul className="space-y-2.5 p-4 text-xs text-[var(--text-secondary)]">
+              {PROVENANCE_ITEMS.map((item) => (
+                <li key={item} className="flex items-start gap-2">
+                  <CheckCircle2
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--success-text)]"
+                    aria-hidden="true"
+                  />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+      </div>
     </div>
   );
 }
