@@ -20,7 +20,8 @@ test("critical journey: index, scan, triage, inspect AI payload, export, and iso
   await page.getByRole("button", { name: /Create account/i }).click();
   await expect(page.getByText("Workspace Overview")).toBeVisible();
 
-  await page.getByRole("link", { name: "Repositories", exact: true }).click();
+  const mainNav = page.getByRole("navigation", { name: "Main navigation" });
+  await mainNav.getByRole("link", { name: "Repositories", exact: true }).click();
   await page.getByRole("button", { name: "Add repository", exact: true }).first().click();
   await page.locator('input[type="file"]').setInputFiles(zipFixture!);
   await page.getByPlaceholder("my-service").fill("E2E Sample");
@@ -57,13 +58,13 @@ test("critical journey: index, scan, triage, inspect AI payload, export, and iso
   await expect(page.getByText("in review", { exact: true }).first()).toBeVisible();
 
   // Configure a local provider and exercise Repozen's no-network payload preview.
-  await page.getByRole("link", { name: "Settings" }).click();
+  await mainNav.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "AI & Privacy" }).click();
-  await page.locator("select").last().selectOption("ollama");
+  await page.getByLabel("AI Provider Mode").selectOption("ollama");
   await page.getByRole("button", { name: "Save AI configuration" }).click();
   await expect(page.getByText("AI provider configuration saved.")).toBeVisible();
 
-  await page.getByRole("link", { name: "AI Assistant" }).click();
+  await mainNav.getByRole("link", { name: "AI Assistant", exact: true }).click();
   await page.getByText("Target repository").locator("..").getByRole("combobox").selectOption(repositoryId);
   await page
     .getByPlaceholder(/Where is authentication handled/)
@@ -78,8 +79,8 @@ test("critical journey: index, scan, triage, inspect AI payload, export, and iso
   await expect(payloadPreview).toContainText("settings.py");
   await expect(payloadPreview).not.toContainText("Xk9mQ2vLp7Rt4Wz8Bn3Yc6");
 
-  await page.getByRole("link", { name: "Reports" }).click();
-  await page.locator("select").last().selectOption(repositoryId);
+  await mainNav.getByRole("link", { name: "Reports", exact: true }).click();
+  await page.getByLabel("Scope").selectOption(repositoryId);
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download SARIF report" }).click();
   const download = await downloadPromise;
