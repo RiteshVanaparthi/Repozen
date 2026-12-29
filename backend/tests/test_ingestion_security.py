@@ -260,6 +260,17 @@ def test_ollama_production_allowlist_and_workspace_internal_url_rejection(
     with pytest.raises(ApiError, match="allowlist"):
         validate_base_url("http://evil.internal:11434", external=False)
 
+    monkeypatch.setattr(
+        "repozen.services.ai.get_settings",
+        lambda: SimpleNamespace(
+            is_production=True,
+            ollama_allowed_hosts=[],
+            ollama_base_url="http://ollama.internal:11434",
+        ),
+    )
+    with pytest.raises(ApiError, match="allowlist"):
+        validate_base_url("http://ollama.internal:11434", external=False)
+
     client, data = auth_client
     ws = workspace_id(data)
     resp = client.put(

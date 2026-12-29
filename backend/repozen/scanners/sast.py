@@ -128,12 +128,12 @@ SAST_RULES: tuple[SastRule, ...] = (
     ),
     SastRule(
         "repozen-js-innerhtml",
-        "Unsanitised innerHTML assignment",
+        "Unsanitized innerHTML assignment",
         re.compile(r"\.innerHTML\s*=\s*(?!['\"`]\s*['\"`])"),
         "medium",
         "low",
         "Assigning dynamic content to innerHTML can introduce cross-site scripting.",
-        "Use textContent, or sanitise with a maintained library such as DOMPurify.",
+        "Use textContent, or sanitize with a maintained library such as DOMPurify.",
         ("JavaScript", "TypeScript"),
     ),
     SastRule(

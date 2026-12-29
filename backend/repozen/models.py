@@ -197,6 +197,7 @@ class RepositorySnapshot(Base):
     __tablename__ = "repository_snapshots"
     __table_args__ = (
         Index("ix_snapshot_repo_created", "repository_id", "created_at"),
+        Index("ix_snapshot_repo_context_created", "repository_id", "context", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -205,6 +206,8 @@ class RepositorySnapshot(Base):
     )
     commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     ref: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    context: Mapped[str] = mapped_column(String(30), default="default", nullable=False)
+    pr_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     storage_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="ready", nullable=False)
     stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

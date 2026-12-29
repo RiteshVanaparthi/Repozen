@@ -421,5 +421,5 @@ def summarise_scan_ai(
         )
     return _ai_response(
         result,
-        "AI scan summaries are advisory. Verify prioritisation against repository context.",
+        "AI scan summaries are advisory. Verify prioritization against repository context.",
     )

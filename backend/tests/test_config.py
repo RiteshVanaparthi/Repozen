@@ -23,6 +23,8 @@ def _production_settings(**overrides: object) -> Settings:
         "mail_host": "smtp.example.com",
         "mail_from": "noreply@example.com",
         "mail_security": "starttls",
+        "ollama_base_url": "http://ollama:11434",
+        "ollama_allowed_hosts": ["ollama"],
     }
     values.update(overrides)
     return Settings(**values)
@@ -78,6 +80,18 @@ def test_allowed_origins_environment_accepts_csv_and_json(
         ({"mail_security": "none"}, "must use starttls or ssl"),
         ({"mail_username": "mailer"}, "must be set together"),
         ({"mail_from": "bad-address"}, "must be a valid email address"),
+        (
+            {"ollama_allowed_hosts": []},
+            "REPOZEN_OLLAMA_ALLOWED_HOSTS must be non-empty",
+        ),
+        (
+            {"ollama_base_url": "http://other.internal:11434", "ollama_allowed_hosts": ["ollama"]},
+            "must be listed in REPOZEN_OLLAMA_ALLOWED_HOSTS",
+        ),
+        (
+            {"ollama_base_url": "http://169.254.169.254/latest/meta-data"},
+            "safe non-metadata",
+        ),
     ],
 )
 def test_production_settings_reject_unsafe_values(

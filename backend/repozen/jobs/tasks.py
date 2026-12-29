@@ -63,7 +63,12 @@ def _maybe_post_pr_summary(
 
 
 def _scan_after_index(
-    db, repository_id: str, ctx: JobContext, *, trigger: str = "push"
+    db,
+    repository_id: str,
+    ctx: JobContext,
+    *,
+    trigger: str = "push",
+    commit_sha: str | None = None,
 ) -> dict:
     from repozen.models import Repository, Scan, Workspace
     from repozen.scanners.pipeline import run_scan
@@ -83,7 +88,7 @@ def _scan_after_index(
     scan = Scan(
         workspace_id=repository.workspace_id,
         repository_id=repository.id,
-        commit_sha=repository.last_indexed_commit,
+        commit_sha=commit_sha or repository.last_indexed_commit,
         trigger=trigger[:30],
         status="queued",
         scanners=scanners,
@@ -119,6 +124,8 @@ def execute_job(job_id: str) -> None:
             if job.type == "index_repository":
                 from repozen.indexing.pipeline import index_repository
 
+                trigger = str(job.payload.get("trigger") or "push")
+                pr_number = job.payload.get("pr_number")
                 result = index_repository(
                     db,
                     job.payload["repository_id"],
@@ -126,14 +133,20 @@ def execute_job(job_id: str) -> None:
                     force=bool(job.payload.get("force", False)),
                     source_full_name=job.payload.get("source_full_name"),
                     source_ref=job.payload.get("source_ref"),
+                    snapshot_context=(
+                        "pull_request" if trigger == "pull_request" else "default"
+                    ),
+                    pr_number=int(pr_number) if pr_number else None,
                 )
                 if job.payload.get("scan_after"):
-                    trigger = str(job.payload.get("trigger") or "push")
                     scan_result = _scan_after_index(
-                        db, job.payload["repository_id"], ctx, trigger=trigger
+                        db,
+                        job.payload["repository_id"],
+                        ctx,
+                        trigger=trigger,
+                        commit_sha=result.get("commit_sha"),
                     )
                     result = {**result, "scan": scan_result}
-                    pr_number = job.payload.get("pr_number")
                     if trigger == "pull_request" and pr_number:
                         summary_status = _maybe_post_pr_summary(
                             db, job.payload["repository_id"], int(pr_number), scan_result

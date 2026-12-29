@@ -241,21 +241,38 @@ def _snapshot_for_scan(
 ) -> RepositorySnapshot:
     snapshot = None
     if scan.commit_sha:
-        snapshot = db.scalar(
-            select(RepositorySnapshot).where(
-                RepositorySnapshot.repository_id == repository.id,
-                RepositorySnapshot.commit_sha == scan.commit_sha,
-                RepositorySnapshot.status == "ready",
+        if scan.trigger != "pull_request":
+            snapshot = db.scalar(
+                select(RepositorySnapshot)
+                .where(
+                    RepositorySnapshot.repository_id == repository.id,
+                    RepositorySnapshot.commit_sha == scan.commit_sha,
+                    RepositorySnapshot.context == "default",
+                    RepositorySnapshot.status == "ready",
+                )
+                .order_by(RepositorySnapshot.created_at.desc(), RepositorySnapshot.id.desc())
+                .limit(1)
             )
-        )
+        if snapshot is None:
+            snapshot = db.scalar(
+                select(RepositorySnapshot)
+                .where(
+                    RepositorySnapshot.repository_id == repository.id,
+                    RepositorySnapshot.commit_sha == scan.commit_sha,
+                    RepositorySnapshot.status == "ready",
+                )
+                .order_by(RepositorySnapshot.created_at.desc(), RepositorySnapshot.id.desc())
+                .limit(1)
+            )
     if snapshot is None:
         snapshot = db.scalar(
             select(RepositorySnapshot)
             .where(
                 RepositorySnapshot.repository_id == repository.id,
+                RepositorySnapshot.context == "default",
                 RepositorySnapshot.status == "ready",
             )
-            .order_by(RepositorySnapshot.created_at.desc())
+            .order_by(RepositorySnapshot.created_at.desc(), RepositorySnapshot.id.desc())
             .limit(1)
         )
     if snapshot is None:
@@ -403,7 +420,8 @@ def run_scan(db: Session, scan_id: str, ctx: JobContext | None = None) -> dict:
 
         ctx.update(88, "Reconciling finding lifecycle")
         fixed_count = 0
-        if completed_categories:
+        is_pr_scan = scan.trigger == "pull_request" or snapshot.context == "pull_request"
+        if completed_categories and not is_pr_scan:
             fixed_count = mark_unseen_fixed(
                 db,
                 scan=scan,
@@ -429,7 +447,8 @@ def run_scan(db: Session, scan_id: str, ctx: JobContext | None = None) -> dict:
         scan.finished_at = utcnow()
         if failed:
             scan.error = f"{failed} of {len(selected)} scanners could not complete"
-        repository.last_scanned_at = utcnow()
+        if not is_pr_scan:
+            repository.last_scanned_at = utcnow()
         scan.stats["security_policy"] = evaluate_scan_policy(db, scan)
         complete_remediation_verifications(db, scan)
         db.commit()

@@ -40,7 +40,12 @@ COPY backend/alembic /app/backend/alembic
 WORKDIR /app/backend
 RUN pip install --require-hashes -r requirements.lock \
     && pip install --no-deps . \
-    && pip install --require-hashes -r requirements-semgrep.lock
+    && pip check \
+    && python -m venv /opt/semgrep-venv \
+    && /opt/semgrep-venv/bin/pip install --no-cache-dir --require-hashes -r requirements-semgrep.lock \
+    && /opt/semgrep-venv/bin/pip check \
+    && ln -sf /opt/semgrep-venv/bin/semgrep /usr/local/bin/semgrep \
+    && chmod -R a+rX /opt/semgrep-venv
 
 RUN mkdir -p /app/data/uploads /app/data/repos /app/data/tmp \
     && chown -R repozen:repozen /app

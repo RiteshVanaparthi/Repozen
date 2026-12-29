@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import importlib.metadata
 import os
+import re
 import shutil
 from collections import Counter
 from dataclasses import dataclass, field
@@ -517,6 +518,8 @@ def index_repository(
     force: bool = False,
     source_full_name: str | None = None,
     source_ref: str | None = None,
+    snapshot_context: str = "default",
+    pr_number: int | None = None,
 ) -> dict:
     ctx = ctx or JobContext(db, job_id)
     repo = db.get(Repository, repository_id)
@@ -524,9 +527,11 @@ def index_repository(
         raise ApiError(404, "not_found", "Repository not found")
     settings = get_settings()
     has_source_override = source_full_name is not None or source_ref is not None
-    incremental = (
-        None if has_source_override else _check_incremental_hit(db, repo, force=force)
+    effective_context = (
+        "pull_request" if has_source_override or snapshot_context == "pull_request" else "default"
     )
+    is_pr_snapshot = effective_context == "pull_request"
+    incremental = None if is_pr_snapshot else _check_incremental_hit(db, repo, force=force)
     if incremental is not None:
         repo.status = RepositoryStatus.READY.value
         repo.error = None
@@ -542,9 +547,10 @@ def index_repository(
             "warnings": inc_stats.get("warnings", []),
             "incremental_skipped": True,
         }
-    repo.status = RepositoryStatus.INDEXING.value
-    repo.error = None
-    db.commit()
+    if not is_pr_snapshot:
+        repo.status = RepositoryStatus.INDEXING.value
+        repo.error = None
+        db.commit()
 
     stats = IndexStats()
     snapshot: RepositorySnapshot | None = None
@@ -562,6 +568,8 @@ def index_repository(
             repository_id=repo.id,
             commit_sha=commit_sha,
             ref=ref,
+            context=effective_context,
+            pr_number=pr_number if is_pr_snapshot else None,
             storage_path=str(final_dir),
             status="indexing",
             stats={"extraction": extraction, "source": source_meta},
@@ -624,7 +632,7 @@ def index_repository(
             persisted_deps.append(dep_row)
         db.flush()
         edge_count = _populate_dependency_edges(db, snapshot.id, persisted_deps)
-        ctx.update(86, "Finalising code intelligence")
+        ctx.update(86, "Finalizing code intelligence")
         db.commit()
 
         architecture = _architecture(repo, snapshot, stats, parsed)
@@ -652,36 +660,49 @@ def index_repository(
         }
         snapshot.status = "ready"
         snapshot.completed_at = utcnow()
-        repo.status = RepositoryStatus.READY.value
-        repo.last_indexed_commit = commit_sha
-        repo.storage_path = str(final_dir)
-        repo.size_bytes = stats.indexed_bytes
-        repo.languages = {
-            item["language"]: {
-                "files": item["files"],
-                "bytes": item["bytes"],
-                "percent": item["percent"],
+        if not is_pr_snapshot:
+            repo.status = RepositoryStatus.READY.value
+            repo.last_indexed_commit = commit_sha
+            repo.storage_path = str(final_dir)
+            repo.size_bytes = stats.indexed_bytes
+            repo.languages = {
+                item["language"]: {
+                    "files": item["files"],
+                    "bytes": item["bytes"],
+                    "percent": item["percent"],
+                }
+                for item in architecture["languages"]
             }
-            for item in architecture["languages"]
-        }
-        repo.error = None
-        if not has_source_override and (
-            not repo.default_branch or repo.default_branch == "main"
-        ):
-            repo.default_branch = ref if ref and ref != "upload" else repo.default_branch
+            is_commit_sha = bool(ref and re.fullmatch(r"[0-9a-fA-F]{40}", ref))
+            if (
+                (not repo.default_branch or repo.default_branch == "main")
+                and ref
+                and ref not in {"upload", "local"}
+                and not is_commit_sha
+            ):
+                repo.default_branch = ref
+            repo.error = None
         db.commit()
 
-        # Retain a bounded number of snapshots for scans and history.
-        old_snapshots = db.scalars(
-            select(RepositorySnapshot)
-            .where(RepositorySnapshot.repository_id == repo.id)
-            .order_by(RepositorySnapshot.created_at.desc())
-        ).all()
-        keep = list(old_snapshots[: max(2, settings.snapshot_keep)])
-        keep_ids = {s.id for s in keep}
-        for old in old_snapshots:
-            if old.id not in keep_ids:
-                db.delete(old)
+        # Retain a bounded number of snapshots per context so PR snapshots do not evict
+        # the repository's default-branch snapshot.
+        keep_count = max(2, settings.snapshot_keep)
+        keep: list[RepositorySnapshot] = []
+        for snap_ctx in ("default", "pull_request"):
+            ctx_snapshots = db.scalars(
+                select(RepositorySnapshot)
+                .where(
+                    RepositorySnapshot.repository_id == repo.id,
+                    RepositorySnapshot.context == snap_ctx,
+                )
+                .order_by(RepositorySnapshot.created_at.desc())
+            ).all()
+            ctx_keep = list(ctx_snapshots[:keep_count])
+            keep.extend(ctx_keep)
+            ctx_keep_ids = {s.id for s in ctx_keep}
+            for old in ctx_snapshots:
+                if old.id not in ctx_keep_ids:
+                    db.delete(old)
         db.commit()
         cleanup_snapshots(repo.id, [s.storage_path or "" for s in keep])
         ctx.update(100, "Indexing complete")
@@ -696,7 +717,7 @@ def index_repository(
     except Exception as exc:
         db.rollback()
         repo = db.get(Repository, repository_id)
-        if repo:
+        if repo and not is_pr_snapshot:
             repo.status = RepositoryStatus.ERROR.value
             repo.error = safe_exception_message(exc)[:2000]
         if snapshot is not None:

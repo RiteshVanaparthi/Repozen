@@ -33,7 +33,7 @@ def get_auth_context(request: Request, db: Session = Depends(get_db)) -> AuthCon
         raise unauthorized()
     result = get_session(db, token)
     if not result:
-        raise unauthorized("Your session has expired. Please sign in again.")
+        raise unauthorized("Session expired. Sign in again.")
     session, user = result
     return AuthContext(user=user, session=session)
 

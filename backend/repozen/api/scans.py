@@ -15,7 +15,7 @@ from repozen.errors import ApiError, bad_request, conflict, not_found
 from repozen.jobs.queue import cancel_job, enqueue_job
 from repozen.models import Finding, FindingOccurrence, Job, Repository, Scan
 from repozen.schemas import ScanCreate
-from repozen.serializers import finding_summary, job_dict, scan_dict
+from repozen.serializers import finding_summary, iso, job_dict, scan_dict
 from repozen.services.access import require_repository, require_workspace
 from repozen.services.audit import record_audit
 from repozen.services.repositories import latest_snapshot, scan_with_runs
@@ -235,7 +235,7 @@ def workspace_scan_trends(
                 "repository_id": s.repository_id,
                 "repository_name": repos.get(s.repository_id, ""),
                 "commit_sha": s.commit_sha,
-                "created_at": s.created_at.isoformat() + "Z",
+                "created_at": iso(s.created_at),
                 "new_findings": int(stats.get("new_findings", 0)),
                 "fixed_findings": int(stats.get("fixed_findings", 0)),
                 "critical": int(by_sev.get("critical", 0)),

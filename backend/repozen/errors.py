@@ -27,7 +27,7 @@ def not_found(resource: str = "Resource") -> ApiError:
     return ApiError(404, "not_found", f"{resource} not found")
 
 
-def forbidden(message: str = "You do not have permission to perform this action") -> ApiError:
+def forbidden(message: str = "Permission denied for this action") -> ApiError:
     return ApiError(403, "forbidden", message)
 
 

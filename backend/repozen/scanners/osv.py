@@ -227,7 +227,7 @@ def resolve_vulnerabilities(
 
 
 # ---------------------------------------------------------------------------
-# Severity and advisory normalisation
+# Severity and advisory normalization
 # ---------------------------------------------------------------------------
 
 SEVERITY_MAP = {

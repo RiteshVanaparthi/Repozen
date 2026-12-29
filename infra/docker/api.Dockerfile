@@ -17,7 +17,8 @@ COPY backend/alembic /app/backend/alembic
 
 WORKDIR /app/backend
 RUN pip install --require-hashes -r requirements.lock \
-    && pip install --no-deps .
+    && pip install --no-deps . \
+    && pip check
 
 RUN mkdir -p /app/data/uploads /app/data/repos /app/data/tmp \
     && chown -R repozen:repozen /app

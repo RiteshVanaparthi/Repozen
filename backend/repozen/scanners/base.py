@@ -1,4 +1,4 @@
-"""Common scanner finding shape, fingerprinting and prioritisation."""
+"""Common scanner finding shape, fingerprinting and prioritization."""
 
 from __future__ import annotations
 

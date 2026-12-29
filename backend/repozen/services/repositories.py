@@ -20,12 +20,17 @@ from repozen.models import (
 from repozen.serializers import iso, repository_dict, scan_dict
 
 
-def latest_snapshot(db: Session, repository_id: str) -> RepositorySnapshot | None:
+def latest_snapshot(
+    db: Session,
+    repository_id: str,
+    *,
+    include_pull_requests: bool = False,
+) -> RepositorySnapshot | None:
+    query = select(RepositorySnapshot).where(RepositorySnapshot.repository_id == repository_id)
+    if not include_pull_requests:
+        query = query.where(RepositorySnapshot.context == "default")
     return db.scalar(
-        select(RepositorySnapshot)
-        .where(RepositorySnapshot.repository_id == repository_id)
-        .order_by(RepositorySnapshot.created_at.desc(), RepositorySnapshot.id.desc())
-        .limit(1)
+        query.order_by(RepositorySnapshot.created_at.desc(), RepositorySnapshot.id.desc()).limit(1)
     )
 
 
@@ -93,6 +98,8 @@ def snapshot_dict(snapshot: RepositorySnapshot) -> dict[str, Any]:
         "id": snapshot.id,
         "commit_sha": snapshot.commit_sha,
         "ref": snapshot.ref,
+        "context": snapshot.context,
+        "pr_number": snapshot.pr_number,
         "status": snapshot.status,
         "stats": snapshot.stats or {},
         "created_at": iso(snapshot.created_at),

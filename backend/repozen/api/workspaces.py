@@ -412,17 +412,18 @@ def invite_member(
     settings = get_settings()
     delivery_status = "not_configured"
     if settings.email_configured:
-        mail_invite_url = f"{settings.public_web_url}/accept-invite?token={token}"
+        base_url = settings.public_web_url.rstrip("/")
+        mail_invite_url = f"{base_url}/accept-invite?token={token}"
         role_label = invitation.role.value if isinstance(invitation.role, Role) else invitation.role
         queue_transactional_email(
             db,
             to=invitation.email,
             subject=f"Invitation to join {access.workspace.name} on Repozen",
             body=(
-                f"You have been invited to join {access.workspace.name} "
+                f"An invitation was created to join {access.workspace.name} "
                 f"on Repozen as a {role_label}.\n\n"
                 f"Accept the invitation within seven days:\n{mail_invite_url}\n\n"
-                "If you were not expecting this invitation, you can ignore this message."
+                "If this invitation was unexpected, this message can be ignored."
             ),
             purpose="invitation",
             workspace_id=workspace_id,
@@ -430,7 +431,8 @@ def invite_member(
         )
         delivery_status = "queued"
     elif settings.expose_tokens:
-        invite_url = f"{settings.public_web_url}/accept-invite?token={token}"
+        base_url = settings.public_web_url.rstrip("/")
+        invite_url = f"{base_url}/accept-invite?token={token}"
     response = invitation_dict(invitation, invite_url, delivery_status)
     db.commit()
     return response
@@ -543,8 +545,10 @@ def list_audit_logs(
         AuditLog.workspace_id == workspace_id
     )
     if action:
-        stmt = stmt.where(AuditLog.action.ilike(f"%{action}%"))
-        count_stmt = count_stmt.where(AuditLog.action.ilike(f"%{action}%"))
+        escaped = action[:200].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        stmt = stmt.where(AuditLog.action.ilike(pattern, escape="\\"))
+        count_stmt = count_stmt.where(AuditLog.action.ilike(pattern, escape="\\"))
     total = db.scalar(count_stmt) or 0
     entries = db.scalars(
         stmt.order_by(AuditLog.created_at.desc())

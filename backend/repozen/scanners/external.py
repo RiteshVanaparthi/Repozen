@@ -1,6 +1,6 @@
 """Safe wrappers for optional external scanner binaries.
 
-Tools are invoked without a shell, with a sanitised environment and a hard
+Tools are invoked without a shell, with a sanitized environment and a hard
 timeout. A missing tool is a normal, reportable state rather than an error.
 """
 

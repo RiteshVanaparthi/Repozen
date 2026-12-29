@@ -9,6 +9,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from repozen.api.deps import AuthContext, client_ip, enforce_rate_limit, get_auth_context
@@ -158,7 +159,6 @@ def update_github_integration(
         integration.auto_scan = payload.auto_scan
     if payload.post_pr_summary is not None:
         integration.post_pr_summary = payload.post_pr_summary
-    generated_secret: str | None = None
     if payload.webhook_secret:
         integration.webhook_secret_encrypted = encrypt_secret(payload.webhook_secret)
     record_audit(
@@ -174,8 +174,6 @@ def update_github_integration(
     db.commit()
     data = integration_dict(integration)
     data["webhook_url"] = _webhook_url()
-    if generated_secret:
-        data["webhook_secret"] = generated_secret
     return data
 
 
@@ -271,8 +269,8 @@ def _verify_any(secrets_found: list[str], body: bytes, signature: str | None) ->
 async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dict:
     enforce_rate_limit(request, "github-webhook", limit=120, window=60)
     body = await _read_webhook_body(request)
-    delivery_id = request.headers.get("X-GitHub-Delivery")
-    event = request.headers.get("X-GitHub-Event", "")
+    delivery_id = (request.headers.get("X-GitHub-Delivery") or "").strip()
+    event = (request.headers.get("X-GitHub-Event") or "").strip()
     signature = request.headers.get("X-Hub-Signature-256")
     if not delivery_id or not event:
         raise bad_request("Missing GitHub webhook headers")
@@ -341,7 +339,26 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
             status="received",
         )
         db.add(record)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.scalar(
+                select(WebhookEvent).where(WebhookEvent.delivery_id == delivery_id)
+            )
+            if existing is None:
+                raise
+            if existing.payload_hash != payload_hash:
+                raise ApiError(
+                    409, "delivery_conflict", "GitHub delivery ID was reused with new data"
+                ) from None
+            if existing.event != event:
+                raise ApiError(
+                    409, "delivery_conflict", "GitHub delivery event type changed on retry"
+                ) from None
+            if existing.status != "received":
+                return {"ok": True, "duplicate": True}
+            record = existing
 
     if event == "ping":
         record.status = "processed"
@@ -367,7 +384,11 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
             record.processed_at = utcnow()
             db.commit()
             return {"ok": True, "ignored": True}
-        pr_number = int(pr.get("number") or payload.get("number") or 0)
+        raw_pr_number = pr.get("number") if pr.get("number") is not None else payload.get("number")
+        try:
+            pr_number = int(raw_pr_number) if raw_pr_number is not None else 0
+        except (TypeError, ValueError):
+            pr_number = 0
         head = pr.get("head")
         head_repo = head.get("repo") if isinstance(head, dict) else None
         source_full_name = (
@@ -389,11 +410,10 @@ async def github_webhook(request: Request, db: Session = Depends(get_db)) -> dic
             or not re.fullmatch(r"[0-9a-fA-F]{40}", head_sha)
         ):
             record.status = "ignored"
-            record.error = "Pull request head repository or commit is unavailable"
+            record.error = "Pull request number, head repository, or commit is unavailable"
             record.processed_at = utcnow()
             db.commit()
             return {"ok": True, "ignored": True}
-        repository.status = "indexing"
         job = enqueue_job(
             db,
             job_type="index_repository",

@@ -268,20 +268,20 @@ def finding_stats(
         "by_category": category_counts,
         "by_scanner": scanner_counts,
         "by_repository": repo_breakdown[:20],
-        "mean_time_to_fix_hours": _mean_time_to_fix(db, workspace_id),
+        "mean_time_to_fix_hours": _mean_time_to_fix(db, workspace_id, repository_id),
     }
 
 
-def _mean_time_to_fix(db: Session, workspace_id: str) -> float | None:
-    rows = db.execute(
-        select(Finding.created_at, Finding.updated_at)
-        .where(
-            Finding.workspace_id == workspace_id,
-            Finding.status == FindingStatus.FIXED.value,
-        )
-        .order_by(Finding.updated_at.desc())
-        .limit(500)
-    ).all()
+def _mean_time_to_fix(
+    db: Session, workspace_id: str, repository_id: str | None = None
+) -> float | None:
+    stmt = select(Finding.created_at, Finding.updated_at).where(
+        Finding.workspace_id == workspace_id,
+        Finding.status == FindingStatus.FIXED.value,
+    )
+    if repository_id:
+        stmt = stmt.where(Finding.repository_id == repository_id)
+    rows = db.execute(stmt.order_by(Finding.updated_at.desc()).limit(500)).all()
     if not rows:
         return None
     durations = [
@@ -398,11 +398,8 @@ def _apply_update(
         _validate_assignee(db, finding.workspace_id, payload.assignee_id)
         finding.assignee_id = payload.assignee_id or None
     if payload.due_date is not None:
-        if payload.due_date.tzinfo is not None:
-            payload_due = payload.due_date.astimezone(tz=None).replace(tzinfo=None)
-        else:
-            payload_due = payload.due_date
-        finding.due_date = payload_due
+        normalized_due = as_utc(payload.due_date)
+        finding.due_date = normalized_due.replace(tzinfo=None) if normalized_due else None
     if payload.labels is not None:
         labels = {label.strip()[:50] for label in payload.labels if label.strip()}
         finding.labels = sorted(labels)[:20]
@@ -738,9 +735,22 @@ def revoke_suppression(
     suppression = db.get(Suppression, suppression_id)
     if not suppression or suppression.finding_id != finding.id:
         raise not_found("Suppression")
-    suppression.revoked_at = utcnow()
-    finding.suppressed_until = None
-    finding.updated_at = utcnow()
+    now = utcnow()
+    suppression.revoked_at = now
+    active_expiries = [
+        expiry
+        for expiry in db.scalars(
+            select(Suppression.expires_at).where(
+                Suppression.finding_id == finding.id,
+                Suppression.id != suppression.id,
+                Suppression.revoked_at.is_(None),
+                Suppression.expires_at > now,
+            )
+        ).all()
+        if expiry is not None
+    ]
+    finding.suppressed_until = max(active_expiries) if active_expiries else None
+    finding.updated_at = now
     record_audit(
         db,
         workspace_id=finding.workspace_id,

@@ -85,15 +85,33 @@ def _build_provenance(
     if repository_id:
         scan_stmt = scan_stmt.where(Scan.repository_id == repository_id)
     latest_scan = db.scalar(scan_stmt.limit(1))
-    snap_stmt = (
-        select(RepositorySnapshot)
-        .join(Repository, Repository.id == RepositorySnapshot.repository_id)
-        .where(Repository.workspace_id == workspace_id)
-        .order_by(RepositorySnapshot.created_at.desc())
-    )
-    if repository_id:
-        snap_stmt = snap_stmt.where(RepositorySnapshot.repository_id == repository_id)
-    latest_snap = db.scalar(snap_stmt.limit(1))
+    latest_snap = None
+    if latest_scan and latest_scan.commit_sha:
+        match_stmt = (
+            select(RepositorySnapshot)
+            .join(Repository, Repository.id == RepositorySnapshot.repository_id)
+            .where(
+                Repository.workspace_id == workspace_id,
+                RepositorySnapshot.commit_sha == latest_scan.commit_sha,
+            )
+            .order_by(RepositorySnapshot.created_at.desc(), RepositorySnapshot.id.desc())
+        )
+        if repository_id:
+            match_stmt = match_stmt.where(RepositorySnapshot.repository_id == repository_id)
+        latest_snap = db.scalar(match_stmt.limit(1))
+    if latest_snap is None:
+        snap_stmt = (
+            select(RepositorySnapshot)
+            .join(Repository, Repository.id == RepositorySnapshot.repository_id)
+            .where(
+                Repository.workspace_id == workspace_id,
+                RepositorySnapshot.context == "default",
+            )
+            .order_by(RepositorySnapshot.created_at.desc(), RepositorySnapshot.id.desc())
+        )
+        if repository_id:
+            snap_stmt = snap_stmt.where(RepositorySnapshot.repository_id == repository_id)
+        latest_snap = db.scalar(snap_stmt.limit(1))
 
     tool_versions: dict[str, str] = {}
     limitations: list[str] = []

@@ -1,4 +1,4 @@
-"""CVSS v3 base-score calculation used to normalise advisory severity."""
+"""CVSS v3 base-score calculation used to normalize advisory severity."""
 
 from __future__ import annotations
 

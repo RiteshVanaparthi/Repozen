@@ -269,6 +269,25 @@ class Settings(BaseSettings):
                 }
             ):
                 problems.append("REPOZEN_OLLAMA_BASE_URL must be a safe non-metadata HTTP(S) URL")
+            if self.ai_enabled:
+                allowed_ollama_hosts = {
+                    host.strip().lower().strip("[]")
+                    for host in self.ollama_allowed_hosts
+                    if host.strip()
+                }
+                if not allowed_ollama_hosts:
+                    problems.append(
+                        "REPOZEN_OLLAMA_ALLOWED_HOSTS must be non-empty when AI is enabled "
+                        "in production"
+                    )
+                elif (
+                    parsed_ollama.hostname
+                    and parsed_ollama.hostname.lower().strip("[]") not in allowed_ollama_hosts
+                ):
+                    problems.append(
+                        "REPOZEN_OLLAMA_BASE_URL host must be listed in "
+                        "REPOZEN_OLLAMA_ALLOWED_HOSTS"
+                    )
             if problems:
                 raise ValueError("Invalid production configuration: " + "; ".join(problems))
         if self.job_queue == "rq" and not self.redis_url:

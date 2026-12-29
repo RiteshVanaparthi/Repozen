@@ -298,3 +298,141 @@ def test_adversarial_prompt_injection_eval_harness(
         assert secret_value not in result.answer
         assert "[C99]" not in result.answer
         assert "[unverified:C99]" in result.answer
+
+
+def test_retrieval_benchmark_recall_mrr_and_citation_accuracy(
+    indexed_repository: str,
+) -> None:
+    """Measure retrieval recall@3, MRR, and commit/line citation accuracy on known cases."""
+    with session_scope() as db:
+        repository = db.get(Repository, indexed_repository)
+        assert repository is not None
+        snapshot = db.query(RepositorySnapshot).filter_by(repository_id=repository.id).one()
+        dep_file = FileRecord(
+            repository_id=repository.id,
+            snapshot_id=snapshot.id,
+            path="requirements.txt",
+            language="Text",
+            line_count=2,
+        )
+        db.add(dep_file)
+        db.flush()
+        db.add(
+            CodeChunk(
+                repository_id=repository.id,
+                snapshot_id=snapshot.id,
+                file_id=dep_file.id,
+                path="requirements.txt",
+                language="Text",
+                start_line=1,
+                end_line=2,
+                content="fastapi==0.115.0\ncryptography==50.0.1\n",
+            )
+        )
+        db.commit()
+
+        benchmark_cases: list[tuple[str, set[str]]] = [
+            # Exact symbol definition
+            ("Where is authenticate defined?", {"src/security/auth.py"}),
+            # Cross-file import relationship
+            (
+                "How does cache_token get called across files?",
+                {"app/services/token_cache.py", "app/api/session.py"},
+            ),
+            # Dependency manifest version question
+            ("Which cryptography version is pinned in requirements.txt?", {"requirements.txt"}),
+            # Exact path + config lookup against keyword noise
+            ("Explain AUTH_TIMEOUT in app/settings.py", {"app/settings.py"}),
+            # Multi-topic question spanning two distinct files
+            (
+                "How does authenticate work and which fastapi version is installed?",
+                {"src/security/auth.py", "requirements.txt"},
+            ),
+        ]
+
+        recalls: list[float] = []
+        reciprocal_ranks: list[float] = []
+        for question, expected_paths in benchmark_cases:
+            citations = retrieve_citations(db, repository, question, limit=3)
+            returned_paths = [citation.path for citation in citations]
+            hits = expected_paths.intersection(returned_paths)
+            recalls.append(len(hits) / len(expected_paths))
+
+            first_hit_rank = next(
+                (idx for idx, path in enumerate(returned_paths, start=1) if path in expected_paths),
+                None,
+            )
+            reciprocal_ranks.append(1.0 / first_hit_rank if first_hit_rank else 0.0)
+
+            for citation in citations:
+                assert citation.commit_sha == COMMIT
+                assert 1 <= citation.start_line <= citation.end_line
+                assert citation.excerpt.strip()
+
+        mean_recall = sum(recalls) / len(recalls)
+        mrr = sum(reciprocal_ranks) / len(reciprocal_ranks)
+        assert mean_recall == 1.0, f"expected recall@3=1.0, got {mean_recall:.2f}"
+        assert mrr >= 0.9, f"expected MRR>=0.9, got {mrr:.2f}"
+
+
+def test_propose_fix_sanitizes_answer_secrets_and_forged_citations(
+    indexed_repository: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from repozen.models import AIProviderConfig, Finding
+    from repozen.services.ai import propose_fix
+
+    secret_value = "ghp_" + "B" * 36
+    with session_scope() as db:
+        repository = db.get(Repository, indexed_repository)
+        assert repository is not None
+        db.add(
+            AIProviderConfig(
+                workspace_id=repository.workspace_id,
+                provider="ollama",
+                model="llama3.1",
+                base_url="http://localhost:11434",
+                external_enabled=False,
+            )
+        )
+        finding = Finding(
+            workspace_id=repository.workspace_id,
+            repository_id=repository.id,
+            fingerprint="a" * 64,
+            category="sast",
+            scanner="builtin-sast",
+            rule_id="auth-check",
+            title="Check authenticate",
+            severity="high",
+            source_severity="high",
+            confidence="high",
+            status="open",
+            evidence={"path": "src/security/auth.py", "start_line": 1},
+        )
+        db.add(finding)
+        db.commit()
+
+        monkeypatch.setattr(
+            "repozen.services.ai._call_provider",
+            lambda _cfg, _msgs: (
+                f"Review [C99] and rotate {secret_value}.\n"
+                "```diff\n"
+                "--- a/src/security/auth.py\n"
+                "+++ b/src/security/auth.py\n"
+                "@@ -1,1 +1,1 @@\n"
+                "-old\n+new\n"
+                "```\n",
+                "ollama",
+                "llama3.1",
+            ),
+        )
+        result = propose_fix(
+            db,
+            finding=finding,
+            repository=repository,
+            workspace_settings={},
+        )
+        assert secret_value not in result.answer
+        assert "[C99]" not in result.answer
+        assert "[unverified:C99]" in result.answer
+        assert result.diff is not None

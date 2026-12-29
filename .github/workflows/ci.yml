@@ -187,6 +187,13 @@ jobs:
           docker build -f infra/docker/api.Dockerfile -t repozen-api:ci .
           docker build -f infra/docker/worker.Dockerfile -t repozen-worker:ci .
           docker build -f infra/docker/web.Dockerfile -t repozen-web:ci .
+      - name: Worker dependency consistency and scanner smoke test
+        run: |
+          docker run --rm repozen-worker:ci pip check
+          docker run --rm repozen-worker:ci /opt/semgrep-venv/bin/pip check
+          docker run --rm repozen-worker:ci python -c "import cryptography; v = int(cryptography.__version__.split('.')[0]); assert 50 <= v < 51, cryptography.__version__; print('cryptography', cryptography.__version__)"
+          docker run --rm repozen-worker:ci gitleaks version
+          docker run --rm repozen-worker:ci semgrep --version
       - name: Run first-party Semgrep security rules
         run: |
           docker run --rm --volume "$GITHUB_WORKSPACE:/src:ro" repozen-worker:ci \

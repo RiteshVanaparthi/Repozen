@@ -69,7 +69,7 @@ def register(
     user = create_user(db, email=str(payload.email), password=payload.password, name=payload.name)
     workspace = create_workspace(
         db,
-        name=payload.workspace_name or f"{payload.name.strip() or 'My'} workspace",
+        name=payload.workspace_name or f"{payload.name.strip() or 'Personal'} workspace",
         owner=user,
     )
     _session, token, csrf = create_session(db, user, request)
@@ -237,23 +237,25 @@ def request_password_reset(
         )
         settings = get_settings()
         if settings.email_configured:
-            reset_url = f"{settings.public_web_url}/reset-password?token={token}"
+            base_url = settings.public_web_url.rstrip("/")
+            reset_url = f"{base_url}/reset-password?token={token}"
             queue_transactional_email(
                 db,
                 to=user.email,
-                subject="Reset your Repozen password",
+                subject="Repozen password reset request",
                 body=(
                     f"Hello {user.name or user.email},\n\n"
-                    "Use this link within one hour to reset your Repozen password:\n"
+                    "Use the link below within one hour to set a new Repozen password:\n"
                     f"{reset_url}\n\n"
-                    "If you did not request this reset, you can ignore this message."
+                    "If no reset was requested, this message can be ignored."
                 ),
                 purpose="password_reset",
                 related_id=user.id,
             )
         elif settings.expose_tokens:
+            base_url = settings.public_web_url.rstrip("/")
             response["reset_token"] = token
-            response["reset_url"] = f"{settings.public_web_url}/reset-password?token={token}"
+            response["reset_url"] = f"{base_url}/reset-password?token={token}"
             response["dev_note"] = (
                 "Email delivery is not configured. This token is exposed because "
                 "REPOZEN_ENVIRONMENT is not production."
@@ -268,7 +270,7 @@ def confirm_password_reset(
 ) -> dict:
     consume_password_reset(db, payload.token, payload.password)
     db.commit()
-    return {"ok": True, "message": "Password updated. Sign in with your new password."}
+    return {"ok": True, "message": "Password updated. Sign in with the new password."}
 
 
 @router.post("/change-password")

@@ -1,4 +1,4 @@
-"""Finding normalisation, deduplication and lifecycle management."""
+"""Finding normalization, deduplication and lifecycle management."""
 
 from __future__ import annotations
 

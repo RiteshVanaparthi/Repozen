@@ -405,3 +405,68 @@ def test_verification_creation_is_tenant_scoped_and_queues_exact_scanner(
     register(client, email="verify-api-outsider@example.com")
     denied = client.get(f"{API}/findings/{finding_id}/remediation-verifications")
     assert denied.status_code in {403, 404}
+
+
+def test_revoking_one_suppression_preserves_remaining_active_expiry_and_utc_due_date(
+    client: TestClient,
+) -> None:
+    from datetime import UTC, datetime
+
+    reg = register(client, email="supp-multi-owner@example.com")
+    workspace = workspace_id(reg)
+    owner_id = client.get(f"{API}/auth/me").json()["user"]["id"]
+    repository_id, finding_id = _create_finding(workspace, owner_id)
+    headers = csrf_headers(client)
+
+    later_exp = utcnow() + timedelta(days=30)
+    sooner_exp = utcnow() + timedelta(days=10)
+    first = client.post(
+        f"{API}/findings/{finding_id}/suppressions",
+        json={
+            "owner_id": owner_id,
+            "reason": "Longer suppression window",
+            "expires_at": later_exp.isoformat() + "Z",
+        },
+        headers=headers,
+    )
+    second = client.post(
+        f"{API}/findings/{finding_id}/suppressions",
+        json={
+            "owner_id": owner_id,
+            "reason": "Shorter suppression window",
+            "expires_at": sooner_exp.isoformat() + "Z",
+        },
+        headers=headers,
+    )
+    assert first.status_code == 201 and second.status_code == 201
+
+    revoked = client.delete(
+        f"{API}/findings/{finding_id}/suppressions/{second.json()['id']}",
+        headers=headers,
+    )
+    assert revoked.status_code == 200
+    with session_scope() as db:
+        finding = db.get(Finding, finding_id)
+        assert finding is not None
+        assert finding.suppressed_until is not None
+        assert abs((finding.suppressed_until - later_exp).total_seconds()) < 2
+
+    tz_due = datetime(2027, 1, 15, 18, 0, 0, tzinfo=UTC)
+    offset_due = "2027-01-15T23:30:00+05:30"
+    patched = client.patch(
+        f"{API}/findings/{finding_id}",
+        json={"due_date": offset_due},
+        headers=headers,
+    )
+    assert patched.status_code == 200
+    with session_scope() as db:
+        finding = db.get(Finding, finding_id)
+        assert finding is not None
+        assert finding.due_date == tz_due.replace(tzinfo=None)
+
+    stats = client.get(
+        f"{API}/workspaces/{workspace}/findings/stats",
+        params={"repository_id": repository_id},
+    )
+    assert stats.status_code == 200
+    assert stats.json()["mean_time_to_fix_hours"] is None
