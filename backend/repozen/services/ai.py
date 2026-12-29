@@ -499,8 +499,12 @@ def _rerank_score(
 
 
 def _postgres_candidate_statement(snapshot_id: str, query_text: str) -> Any:
+    terms = [term for term in query_text.split() if term]
     vector = func.to_tsvector("simple", CodeChunk.content)
-    tsquery = func.plainto_tsquery("simple", query_text)
+    tsquery: Any = func.plainto_tsquery("simple", terms[0] if terms else query_text)
+    for term in terms[1:]:
+        tsquery = tsquery.op("||")(func.plainto_tsquery("simple", term))
+    tsquery = tsquery.self_group()
     rank = func.ts_rank_cd(vector, tsquery)
     return (
         select(CodeChunk, rank.label("fts_rank"))

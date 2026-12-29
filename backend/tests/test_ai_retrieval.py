@@ -172,6 +172,7 @@ def test_postgresql_candidate_query_uses_ranked_full_text_search() -> None:
 
     assert "to_tsvector" in sql
     assert "plainto_tsquery" in sql
+    assert "||" in sql
     assert "ts_rank_cd" in sql
     assert "@@" in sql
 
