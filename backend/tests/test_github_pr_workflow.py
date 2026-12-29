@@ -214,3 +214,58 @@ def test_pull_request_report_compares_commits_and_annotates_changed_lines(
     assert report["annotations"][0]["path"] == "src/auth.py"
     assert report["annotations"][0]["start_line"] == 10
     assert report["annotations"][0]["annotation_level"] == "failure"
+
+
+def test_default_job_dedupe_does_not_reuse_active_pr_job(client: TestClient) -> None:
+    from repozen.jobs.queue import create_job
+
+    with session_scope() as db:
+        workspace = Workspace(name="Dedupe WS", slug="dedupe-ws")
+        db.add(workspace)
+        db.flush()
+        repository = Repository(
+            workspace_id=workspace.id,
+            provider="github",
+            owner="acme",
+            name="dedupe-repo",
+            full_name="acme/dedupe-repo",
+            visibility="private",
+            default_branch="main",
+            status="ready",
+        )
+        db.add(repository)
+        db.flush()
+
+        pr_job, pr_created = create_job(
+            db,
+            job_type="index_repository",
+            payload={"repository_id": repository.id, "trigger": "pull_request"},
+            workspace_id=workspace.id,
+            repository_id=repository.id,
+            dedupe_key="pull_request:42:acme/dedupe-repo:" + "a" * 40,
+            dedupe=True,
+        )
+        push_job, push_created = create_job(
+            db,
+            job_type="index_repository",
+            payload={"repository_id": repository.id, "trigger": "push"},
+            workspace_id=workspace.id,
+            repository_id=repository.id,
+            dedupe_key=None,
+            dedupe=True,
+        )
+        dup_push, dup_created = create_job(
+            db,
+            job_type="index_repository",
+            payload={"repository_id": repository.id, "trigger": "push"},
+            workspace_id=workspace.id,
+            repository_id=repository.id,
+            dedupe_key=None,
+            dedupe=True,
+        )
+
+    assert pr_created is True
+    assert push_created is True
+    assert push_job.id != pr_job.id
+    assert dup_created is False
+    assert dup_push.id == push_job.id

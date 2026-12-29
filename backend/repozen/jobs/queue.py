@@ -62,7 +62,8 @@ def create_job(
             .order_by(Job.created_at.desc())
         ).all()
         for existing in existing_jobs:
-            if dedupe_key is None or (existing.payload or {}).get("_dedupe_key") == dedupe_key:
+            existing_key = (existing.payload or {}).get("_dedupe_key")
+            if existing_key == dedupe_key:
                 return existing, False
     job_payload = dict(payload)
     if dedupe_key is not None:

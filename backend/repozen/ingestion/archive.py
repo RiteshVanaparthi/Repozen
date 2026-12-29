@@ -193,6 +193,8 @@ def extract_zip(
             raise ArchiveSecurityError("Archive contains too many entries")
         with zipfile.ZipFile(source) as archive:
             infos = archive.infolist()
+            if len(infos) > limits.max_files + 1000:
+                raise ArchiveSecurityError("Archive contains too many entries")
             files = [i for i in infos if not i.is_dir()]
             names: list[str] = []
             validated: list[tuple[zipfile.ZipInfo, str]] = []

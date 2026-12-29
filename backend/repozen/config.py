@@ -253,6 +253,22 @@ class Settings(BaseSettings):
                 problems.append("REPOZEN_ALLOWED_ORIGINS must contain only public HTTPS origins")
             if self.public_web_url.rstrip("/") not in normalized_origins:
                 problems.append("REPOZEN_ALLOWED_ORIGINS must include REPOZEN_PUBLIC_WEB_URL")
+            parsed_ollama = urllib.parse.urlsplit(self.ollama_base_url)
+            if (
+                parsed_ollama.scheme not in {"http", "https"}
+                or not parsed_ollama.hostname
+                or parsed_ollama.username
+                or parsed_ollama.password
+                or parsed_ollama.hostname.lower().strip("[]")
+                in {
+                    "169.254.169.254",
+                    "fd00:ec2::254",
+                    "metadata.google.internal",
+                    "metadata.goog",
+                    "instance-data",
+                }
+            ):
+                problems.append("REPOZEN_OLLAMA_BASE_URL must be a safe non-metadata HTTP(S) URL")
             if problems:
                 raise ValueError("Invalid production configuration: " + "; ".join(problems))
         if self.job_queue == "rq" and not self.redis_url:
