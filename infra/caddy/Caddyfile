@@ -1,0 +1,38 @@
+{
+    email {$REPOZEN_ACME_EMAIL}
+}
+
+{$REPOZEN_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    # Matches Nginx client_max_body_size (55m) for repository archive uploads.
+    request_body {
+        max_size 55MB
+    }
+
+    # Defense-in-depth: never expose internal metrics publicly (Nginx also returns 404).
+    handle /metrics {
+        respond 404
+    }
+
+    handle {
+        reverse_proxy web:8080 {
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Real-IP {remote_host}
+            transport http {
+                dial_timeout 15s
+                response_header_timeout 180s
+            }
+        }
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}
