@@ -5,7 +5,7 @@ Target architecture (`$0/month` target):
 - **OS:** Ubuntu 24.04 LTS ARM64
 - **Containers:** Docker Engine + Docker Compose v2 ([docker-compose.yml](../../docker-compose.yml) + [docker-compose.public.yml](../../docker-compose.public.yml))
 - **Hostname:** DuckDNS (`repozen-yourname.duckdns.org`)
-- **Reverse Proxy & TLS:** Caddy ([infra/caddy/Caddyfile](../caddy/Caddyfile)) — automatic Let's Encrypt HTTPS, HSTS, 55 MB upload cap, `/metrics` blocked with `404`
+- **Reverse Proxy & TLS:** Caddy ([infra/caddy/Caddyfile](../../infra/caddy/Caddyfile)) — automatic Let's Encrypt HTTPS, HSTS, 55 MB upload cap, `/metrics` blocked with `404`
 - **Services:** `web` (React + Nginx), `api` (FastAPI), `worker` (RQ + Gitleaks + Semgrep + OSV), `migrate` (Alembic), `postgres` (PostgreSQL 16), `redis` (Redis 7)
 - **Email:** Mailjet Free SMTP (`in-v3.mailjet.com:587`, STARTTLS — 6,000/month, 200/day)
 - **AI:** Disabled initially (`REPOZEN_AI_ENABLED=false`) to reserve RAM/CPU for scanning
@@ -41,7 +41,7 @@ Target architecture (`$0/month` target):
 
 ## Phase 2 — Bootstrap the Server
 
-On the VM, copy and run [bootstrap-oci.sh](../scripts/bootstrap-oci.sh) (after cloning or uploading):
+On the VM, copy and run [bootstrap-oci.sh](../../infra/scripts/bootstrap-oci.sh) (after cloning or uploading):
 
 ```bash
 git clone https://github.com/RiteshVanaparthi/Repozen.git
