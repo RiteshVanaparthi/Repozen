@@ -49,7 +49,7 @@ where = ["."]
 include = ["repozen*"]
 
 [tool.setuptools.package-data]
-repozen = ["alembic.ini", "alembic/**/*"]
+repozen = ["alembic.ini", "alembic/**/*", "scanners/rules/*.yml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

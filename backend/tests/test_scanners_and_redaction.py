@@ -296,3 +296,41 @@ def test_finding_auto_fixed_and_reopened_lifecycle(client: TestClient) -> None:
     reloaded = client.get(f"{API}/findings/{fid}").json()
     assert reloaded["status"] == "reopened"
     assert reloaded["occurrence_count"] == 2
+
+
+def test_tool_version_uses_isolated_home_and_ignores_errors(monkeypatch) -> None:
+    import subprocess
+    import tomllib
+
+    from repozen.scanners.external import tool_version
+
+    captured: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["env"] = kwargs["env"]
+        return subprocess.CompletedProcess(
+            cmd, returncode=1, stdout=b"", stderr=b"Traceback (most recent call last):\nOSError"
+        )
+
+    monkeypatch.setattr("repozen.scanners.external.resolve_tool", lambda _p: "/usr/bin/semgrep")
+    monkeypatch.setattr("repozen.scanners.external.subprocess.run", fake_run)
+
+    # Non-zero exit must never be recorded as a tool version string.
+    assert tool_version("semgrep") is None
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env.get("HOME")
+    assert env.get("XDG_CONFIG_HOME")
+    assert env.get("XDG_CACHE_HOME")
+
+    def ok_run(cmd, **_kwargs):
+        return subprocess.CompletedProcess(cmd, returncode=0, stdout=b"1.189.0\n", stderr=b"")
+
+    monkeypatch.setattr("repozen.scanners.external.subprocess.run", ok_run)
+    assert tool_version("semgrep") == "1.189.0"
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    package_data = data["tool"]["setuptools"]["package-data"]["repozen"]
+    assert "scanners/rules/*.yml" in package_data

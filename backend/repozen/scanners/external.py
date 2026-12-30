@@ -50,19 +50,22 @@ def tool_version(path: str) -> str | None:
     if not executable:
         return None
     try:
-        completed = subprocess.run(
-            [executable, "--version"],
-            capture_output=True,
-            timeout=15,
-            check=False,
-            shell=False,
-            env=_safe_env(),
-        )
-        output = (completed.stdout or completed.stderr or b"").decode("utf-8", "replace")
-        first = output.strip().splitlines()[0] if output.strip() else ""
-        return first[:120] or None
+        with tempfile.TemporaryDirectory(prefix="repozen-tool-") as home:
+            completed = subprocess.run(
+                [executable, "--version"],
+                capture_output=True,
+                timeout=15,
+                check=False,
+                shell=False,
+                env=_isolated_env(home),
+            )
     except (OSError, subprocess.SubprocessError):
         return None
+    if completed.returncode != 0:
+        return None
+    output = (completed.stdout or completed.stderr or b"").decode("utf-8", "replace")
+    first = output.strip().splitlines()[0] if output.strip() else ""
+    return first[:120] or None
 
 
 def _safe_env() -> dict[str, str]:
@@ -81,6 +84,14 @@ def _safe_env() -> dict[str, str]:
     return env
 
 
+def _isolated_env(home: str) -> dict[str, str]:
+    env = _safe_env()
+    env["HOME"] = home
+    env["XDG_CONFIG_HOME"] = str(Path(home) / "config")
+    env["XDG_CACHE_HOME"] = str(Path(home) / "cache")
+    return env
+
+
 def run_tool(
     executable_path: str,
     args: list[str],
@@ -93,10 +104,7 @@ def run_tool(
         return ToolResult(available=False, ok=False, error="Scanner executable not found")
     version = tool_version(executable_path)
     with tempfile.TemporaryDirectory(prefix="repozen-tool-") as home:
-        env = _safe_env()
-        env["HOME"] = home
-        env["XDG_CONFIG_HOME"] = str(Path(home) / "config")
-        env["XDG_CACHE_HOME"] = str(Path(home) / "cache")
+        env = _isolated_env(home)
         try:
             completed = subprocess.run(
                 [executable, *args],
