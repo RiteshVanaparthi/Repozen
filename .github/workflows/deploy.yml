@@ -1,0 +1,287 @@
+name: Deploy Repozen (DigitalOcean)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Optional existing GHCR tag to deploy/roll back to (e.g. sha-1234567). Leave blank to build from this commit."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build & Push Images (GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.image_tag == '') ||
+      (github.event_name == 'push' && vars.DO_DEPLOY_ENABLED == 'true')
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_prefix: ${{ steps.meta.outputs.image_prefix }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          owner_lower="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          short_sha="$(git rev-parse --short=7 HEAD)"
+          echo "image_prefix=ghcr.io/${owner_lower}" >> "${GITHUB_OUTPUT}"
+          echo "image_tag=sha-${short_sha}" >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Enable Buildx builder
+        run: |
+          docker buildx create --name repozen-builder --driver docker-container --use
+          docker buildx inspect --bootstrap
+
+      - name: Build and push API image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image_prefix }}/repozen-api
+          TAG: ${{ steps.meta.outputs.image_tag }}
+        run: |
+          docker buildx build \
+            --file infra/docker/api.Dockerfile \
+            --tag "${IMAGE}:${TAG}" \
+            --tag "${IMAGE}:latest" \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max" \
+            --push \
+            .
+
+      - name: Build and push worker image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image_prefix }}/repozen-worker
+          TAG: ${{ steps.meta.outputs.image_tag }}
+        run: |
+          docker buildx build \
+            --file infra/docker/worker.Dockerfile \
+            --tag "${IMAGE}:${TAG}" \
+            --tag "${IMAGE}:latest" \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max" \
+            --push \
+            .
+
+      - name: Build and push web image
+        env:
+          IMAGE: ${{ steps.meta.outputs.image_prefix }}/repozen-web
+          TAG: ${{ steps.meta.outputs.image_tag }}
+        run: |
+          docker buildx build \
+            --file infra/docker/web.Dockerfile \
+            --tag "${IMAGE}:${TAG}" \
+            --tag "${IMAGE}:latest" \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max" \
+            --push \
+            .
+
+      - name: Log out from GHCR
+        if: always()
+        run: docker logout ghcr.io || true
+
+  deploy:
+    name: Deploy to DigitalOcean Droplet
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [build-and-push]
+    environment: production
+    if: >-
+      always() &&
+      (needs.build-and-push.result == 'success' || needs.build-and-push.result == 'skipped') &&
+      (github.event_name == 'workflow_dispatch' || vars.DO_DEPLOY_ENABLED == 'true')
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve image prefix and tag
+        id: target
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+          BUILT_PREFIX: ${{ needs.build-and-push.outputs.image_prefix }}
+          BUILT_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+        run: |
+          owner_lower="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          prefix="${BUILT_PREFIX:-ghcr.io/${owner_lower}}"
+          tag="${INPUT_TAG:-${BUILT_TAG}}"
+          if [[ ! "${tag}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid image_tag: '${tag}'" >&2
+            exit 1
+          fi
+          echo "image_prefix=${prefix}" >> "${GITHUB_OUTPUT}"
+          echo "image_tag=${tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Validate deployment secrets
+        env:
+          DO_HOST: ${{ secrets.DO_HOST }}
+          DO_USER: ${{ secrets.DO_USER }}
+          DO_SSH_KEY: ${{ secrets.DO_SSH_KEY }}
+          DO_KNOWN_HOSTS: ${{ secrets.DO_KNOWN_HOSTS }}
+        run: |
+          for name in DO_HOST DO_USER DO_SSH_KEY DO_KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing required GitHub secret: ${name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Configure SSH client
+        env:
+          DO_SSH_KEY: ${{ secrets.DO_SSH_KEY }}
+          DO_KNOWN_HOSTS: ${{ secrets.DO_KNOWN_HOSTS }}
+        run: |
+          install -m 0700 -d "${HOME}/.ssh"
+          printf '%s\n' "${DO_SSH_KEY}" > "${HOME}/.ssh/id_deploy"
+          chmod 0600 "${HOME}/.ssh/id_deploy"
+          printf '%s\n' "${DO_KNOWN_HOSTS}" > "${HOME}/.ssh/known_hosts"
+          chmod 0600 "${HOME}/.ssh/known_hosts"
+
+      - name: Sync Compose and infrastructure files to droplet
+        env:
+          DO_HOST: ${{ secrets.DO_HOST }}
+          DO_USER: ${{ secrets.DO_USER }}
+          DO_PORT: ${{ secrets.DO_PORT || '22' }}
+          DO_DEPLOY_PATH: ${{ secrets.DO_DEPLOY_PATH || '/opt/repozen' }}
+        run: |
+          ssh -i "${HOME}/.ssh/id_deploy" -p "${DO_PORT}" \
+            -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "${DO_USER}@${DO_HOST}" \
+            "mkdir -p '${DO_DEPLOY_PATH}/infra/caddy' '${DO_DEPLOY_PATH}/infra/scripts'"
+          tar -czf - \
+            docker-compose.yml \
+            docker-compose.prod.yml \
+            infra/caddy \
+            infra/scripts \
+            infra/env/production.env.example \
+            | ssh -i "${HOME}/.ssh/id_deploy" -p "${DO_PORT}" \
+                -o StrictHostKeyChecking=yes -o BatchMode=yes \
+                "${DO_USER}@${DO_HOST}" \
+                "tar -xzf - -C '${DO_DEPLOY_PATH}' && chmod +x '${DO_DEPLOY_PATH}'/infra/scripts/*.sh"
+
+      - name: Pull images, migrate, restart, and verify health
+        env:
+          DO_HOST: ${{ secrets.DO_HOST }}
+          DO_USER: ${{ secrets.DO_USER }}
+          DO_PORT: ${{ secrets.DO_PORT || '22' }}
+          DO_DEPLOY_PATH: ${{ secrets.DO_DEPLOY_PATH || '/opt/repozen' }}
+          IMAGE_PREFIX: ${{ steps.target.outputs.image_prefix }}
+          IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          SSH_OPTS=(-i "${HOME}/.ssh/id_deploy" -p "${DO_PORT}" -o StrictHostKeyChecking=yes -o BatchMode=yes)
+
+          # Authenticate transiently for private GHCR packages (logged out immediately after pull).
+          printf '%s' "${GHCR_TOKEN}" | ssh "${SSH_OPTS[@]}" "${DO_USER}@${DO_HOST}" \
+            "docker login ghcr.io -u '${GHCR_USER}' --password-stdin"
+
+          ssh "${SSH_OPTS[@]}" "${DO_USER}@${DO_HOST}" bash -s -- \
+            "${DO_DEPLOY_PATH}" "${IMAGE_PREFIX}" "${IMAGE_TAG}" <<'REMOTE'
+          set -euo pipefail
+          deploy_path="$1"
+          image_prefix="$2"
+          image_tag="$3"
+          cd "${deploy_path}"
+
+          trap 'docker logout ghcr.io > /dev/null 2>&1 || true' EXIT
+
+          if [[ ! -f .env ]]; then
+            echo "Missing ${deploy_path}/.env — complete initial server setup first." >&2
+            exit 1
+          fi
+
+          # Atomically update deployed image tags in .env while preserving mode 0600.
+          python3 - "${image_prefix}" "${image_tag}" <<'PY'
+          import os, sys, tempfile
+          prefix, tag = sys.argv[1], sys.argv[2]
+          updates = {
+              "REPOZEN_API_IMAGE": f"{prefix}/repozen-api:{tag}",
+              "REPOZEN_WORKER_IMAGE": f"{prefix}/repozen-worker:{tag}",
+              "REPOZEN_WEB_IMAGE": f"{prefix}/repozen-web:{tag}",
+          }
+          with open(".env", "r", encoding="utf-8") as fh:
+              lines = fh.readlines()
+          seen = set()
+          out = []
+          for line in lines:
+              key = line.split("=", 1)[0].strip() if "=" in line else ""
+              if key in updates:
+                  out.append(f"{key}={updates[key]}\n")
+                  seen.add(key)
+              else:
+                  out.append(line)
+          for key, value in updates.items():
+              if key not in seen:
+                  out.append(f"{key}={value}\n")
+          fd, tmp_path = tempfile.mkstemp(dir=".", prefix=".env.tmp.")
+          try:
+              os.fchmod(fd, 0o600)
+              with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                  fh.writelines(out)
+              os.replace(tmp_path, ".env")
+          except Exception:
+              if os.path.exists(tmp_path):
+                  os.unlink(tmp_path)
+              raise
+          PY
+
+          export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+          docker compose pull
+          docker compose run --rm migrate
+          docker compose up -d --remove-orphans
+          docker logout ghcr.io > /dev/null 2>&1 || true
+
+          # Wait for internal API readiness through Nginx.
+          deadline=$((SECONDS + 120))
+          until curl --fail --silent http://127.0.0.1:8080/readyz > /dev/null; do
+            if (( SECONDS >= deadline )); then
+              docker compose ps
+              docker compose logs --tail=80 api worker web caddy
+              exit 1
+            fi
+            sleep 3
+          done
+
+          # Verify public HTTPS endpoint and confirm /metrics is blocked.
+          domain="$(grep -E '^REPOZEN_DOMAIN=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r\"'"'"'')"
+          if [[ -n "${domain}" ]]; then
+            deadline=$((SECONDS + 90))
+            until curl --fail --silent "https://${domain}/readyz" > /dev/null; do
+              if (( SECONDS >= deadline )); then
+                docker compose logs --tail=80 caddy
+                exit 1
+              fi
+              sleep 3
+            done
+            metrics_code="$(curl -s -o /dev/null -w '%{http_code}' "https://${domain}/metrics")"
+            if [[ "${metrics_code}" != "404" ]]; then
+              echo "Expected /metrics to return 404 publicly, got ${metrics_code}" >&2
+              exit 1
+            fi
+          fi
+
+          docker image prune -f
+          echo "Deployed ${image_prefix}/repozen-*:${image_tag} successfully."
+          REMOTE
